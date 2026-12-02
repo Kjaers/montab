@@ -109,6 +109,9 @@ internal sealed class Settings
     /// <summary>Window titles are blurred unless the pointer is over that row — for screen sharing.</summary>
     public bool ScreenShareProtection { get; set; }
 
+    /// <summary>Date and time in the empty strip an auto-hide taskbar leaves below the panel.</summary>
+    public bool ShowClock { get; set; } = true;
+
     /// <summary>Show windows in groups (by program) instead of one flat list.</summary>
     public bool Grouping { get; set; } = true;
 
@@ -336,6 +339,7 @@ internal sealed class Settings
                     settings.HoverMagnifierDelayMs = (int)Math.Clamp(json.ReadNumber(), MinMagnifierDelayMs, MaxMagnifierDelayMs);
                     break;
                 case "ScreenShareProtection": settings.ScreenShareProtection = json.ReadBool(); break;
+                case "ShowClock": settings.ShowClock = json.ReadBool(); break;
                 case "Grouping": settings.Grouping = json.ReadBool(); break;
                 case "Groups":
                     settings.Groups = [];
@@ -439,6 +443,7 @@ internal sealed class Settings
         sb.Append(",\r\n  \"HoverMagnifierDelayMs\": ");
         JsonWriter.AppendNumber(sb, HoverMagnifierDelayMs);
         sb.Append(",\r\n  \"ScreenShareProtection\": ").Append(ScreenShareProtection ? "true" : "false");
+        sb.Append(",\r\n  \"ShowClock\": ").Append(ShowClock ? "true" : "false");
         sb.Append(",\r\n  \"Grouping\": ").Append(Grouping ? "true" : "false");
         sb.Append(",\r\n  \"Groups\": [");
         for (int i = 0; i < Groups.Count; i++)

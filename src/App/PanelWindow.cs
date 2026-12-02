@@ -31,6 +31,8 @@ internal sealed unsafe class PanelWindow
     const uint CmdSettings = 6;
 
     const nuint HoverZoomTimerId = 2;
+    /// <summary>Repaints the clock in the taskbar strip at each minute change.</summary>
+    const nuint ClockTimerId = 3;
     const double HoverZoomFactor = 5.0;
     const nint MK_SHIFT = 0x0004;
     const nint MK_CONTROL = 0x0008;
@@ -296,9 +298,11 @@ internal sealed unsafe class PanelWindow
                 // A minimized preview learns its real proportions only from DWM — lay out again
                 if (_thumbs?.Sync(_layoutItems, viewport, _tracker.ForegroundWindow) == true)
                     PInvoke.InvalidateRect(hwnd, null, false);
+                (string? clockTime, string? clockDate) = ClockShown ? Clock.Now() : (null, null);
                 _renderer.Paint(hwnd, _layoutItems, _tracker.ForegroundWindow, _dpi, _hoverClose,
                     _press == PressState.Dragging ? _pressItem : null, _footerHover,
-                    _host.Settings.ScreenShareProtection, _hoverItem, _layout.Headers, _hoverHeader, _bottomInsetPx);
+                    _host.Settings.ScreenShareProtection, _hoverItem, _layout.Headers, _hoverHeader, _bottomInsetPx,
+                    clockTime, clockDate);
                 _scrollbar?.Update(_layout.TotalHeight, client.bottom - client.top, _scrollOffset, _pointerNearby);
                 return new LRESULT(0);
 
@@ -407,6 +411,10 @@ internal sealed unsafe class PanelWindow
                     PInvoke.KillTimer(hwnd, HoverZoomTimerId);
                     TryBeginHoverZoom();
                 }
+                else if (wParam.Value == ClockTimerId)
+                {
+                    UpdateClock(); // repaint and re-arm for the next minute change
+                }
                 break;
 
             case PInvoke.WM_MOUSELEAVE:
@@ -477,6 +485,7 @@ internal sealed unsafe class PanelWindow
                 rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
                 SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
             UpdateBottomInset(rc);
+            UpdateClock(); // the strip may have appeared or gone
             SetDpi(PInvoke.GetDpiForWindow(_hwnd));
             _scrollbar?.Layout(rc, _dpi, _mon.Edge == DockEdge.Right, _headerPx, _footerPx + _bottomInsetPx);
         }
@@ -561,6 +570,24 @@ internal sealed unsafe class PanelWindow
     {
         var bar = AutoHideBar(PInvoke.ABE_BOTTOM);
         return bar != default && bar != _hwnd ? bar : TopmostAnchor;
+    }
+
+    /// <summary>The clock is on and there is an auto-hide taskbar strip to show it in.</summary>
+    bool ClockShown => _host.Settings.ShowClock && _bottomInsetPx > 0;
+
+    /// <summary>
+    /// Redraw the clock and keep a timer that fires right after each minute change — only
+    /// while it is shown, so a panel without the strip (or with the clock off) wakes nobody.
+    /// </summary>
+    public void UpdateClock()
+    {
+        if (_hwnd == default)
+            return;
+        if (ClockShown)
+            PInvoke.SetTimer(_hwnd, ClockTimerId, Clock.MillisecondsToNextMinute(), null);
+        else
+            PInvoke.KillTimer(_hwnd, ClockTimerId);
+        PInvoke.InvalidateRect(_hwnd, null, false);
     }
 
     /// <summary>Empty strip at the bottom of the panel where a bottom auto-hide taskbar pops up.</summary>

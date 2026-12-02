@@ -225,6 +225,15 @@ internal sealed unsafe class PanelHost
         _settings.Save();
     }
 
+    /// <summary>Clock in the auto-hide taskbar's strip on/off; every panel redraws and (re)arms its timer.</summary>
+    public void SetShowClock(bool show)
+    {
+        _settings.ShowClock = show;
+        _settings.Save();
+        foreach (var panel in _panels.Values)
+            panel.UpdateClock();
+    }
+
     /// <summary>Portable mode on/off; false if the new location couldn't be written.</summary>
     public bool SetPortable(bool portable) => _settings.SetPortable(portable);
 

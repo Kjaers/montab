@@ -41,6 +41,9 @@ internal sealed unsafe class Renderer : IDisposable
     HFONT _iconFont;
     HFONT _groupFont;   // group header name: semibold
     HFONT _chevronFont; // group header chevron: small MDL2 glyph
+    // Clock in the auto-hide taskbar strip, sized to the strip's height
+    HFONT _clockTimeFont, _clockDateFont;
+    int _clockFontsFor;
     int _iconSize, _pad, _gripDot, _gripGap, _header, _footer, _thinBorder, _thickBorder;
 
     // Кеш backbuffer'а на текущий размер клиентской области. A 32bpp top-down DIB
@@ -57,7 +60,7 @@ internal sealed unsafe class Renderer : IDisposable
         WindowItem? hoverClose = null, WindowItem? dragged = null,
         FooterButton footerHover = FooterButton.None, bool protect = false, WindowItem? revealed = null,
         IReadOnlyList<GroupHeaderLayout>? headers = null, GroupSettings? hoverHeader = null,
-        int bottomInset = 0)
+        int bottomInset = 0, string? clockTime = null, string? clockDate = null)
     {
         SetDpi(dpi);
 
@@ -114,6 +117,8 @@ internal sealed unsafe class Renderer : IDisposable
             {
                 var slot = client with { top = content.bottom };
                 PInvoke.FillRect(_memDc, in slot, _bgBrush);
+                if (clockTime is not null)
+                    DrawClock(slot, clockTime, clockDate ?? "");
             }
 
             PInvoke.BitBlt(hdc, 0, 0, width, height, _memDc, 0, 0, ROP_CODE.SRCCOPY);
@@ -136,6 +141,68 @@ internal sealed unsafe class Renderer : IDisposable
             var r = new RECT { left = x, top = y, right = x + _gripDot, bottom = y + _gripDot };
             PInvoke.FillRect(_memDc, in r, _frameBrush);
         }
+    }
+
+    /// <summary>
+    /// Time (larger) over date (dimmer), centred in the auto-hide taskbar's strip. Font sizes
+    /// follow the strip's height (the taskbar's thickness), not the UI scale; a strip too
+    /// short for two lines shows the time only.
+    /// </summary>
+    void DrawClock(RECT slot, string time, string date)
+    {
+        int h = slot.bottom - slot.top;
+        if (h <= 0)
+            return;
+        EnsureClockFonts(h);
+        bool twoLines = date.Length > 0 && h >= 28;
+        const DRAW_TEXT_FORMAT Line = DRAW_TEXT_FORMAT.DT_SINGLELINE | DRAW_TEXT_FORMAT.DT_VCENTER |
+                                      DRAW_TEXT_FORMAT.DT_CENTER | DRAW_TEXT_FORMAT.DT_END_ELLIPSIS |
+                                      DRAW_TEXT_FORMAT.DT_NOPREFIX;
+
+        var timeRect = twoLines
+            ? slot with { top = slot.top + h * 8 / 100, bottom = slot.top + h * 56 / 100 }
+            : slot;
+        PInvoke.SelectObject(_memDc, (HGDIOBJ)_clockTimeFont.Value);
+        PInvoke.SetTextColor(_memDc, TextColor);
+        fixed (char* t = time)
+            PInvoke.DrawText(_memDc, t, time.Length, &timeRect, Line);
+
+        if (twoLines)
+        {
+            var dateRect = slot with { top = slot.top + h * 54 / 100, bottom = slot.bottom - h * 8 / 100 };
+            PInvoke.SelectObject(_memDc, (HGDIOBJ)_clockDateFont.Value);
+            PInvoke.SetTextColor(_memDc, TextDimColor);
+            fixed (char* d = date)
+                PInvoke.DrawText(_memDc, d, date.Length, &dateRect, Line);
+        }
+        PInvoke.SelectObject(_memDc, (HGDIOBJ)_font.Value);
+    }
+
+    void EnsureClockFonts(int slotHeight)
+    {
+        if (slotHeight == _clockFontsFor && _clockTimeFont != default)
+            return;
+        _clockFontsFor = slotHeight;
+        DeleteClockFonts();
+        _clockTimeFont = MakeUiFont(-Math.Max(9, slotHeight * 36 / 100), 600);
+        _clockDateFont = MakeUiFont(-Math.Max(8, slotHeight * 26 / 100), 400);
+    }
+
+    static HFONT MakeUiFont(int height, int weight) => PInvoke.CreateFont(
+        height, 0, 0, 0, weight, 0, 0, 0,
+        FONT_CHARSET.DEFAULT_CHARSET,
+        FONT_OUTPUT_PRECISION.OUT_DEFAULT_PRECIS,
+        FONT_CLIP_PRECISION.CLIP_DEFAULT_PRECIS,
+        FONT_QUALITY.CLEARTYPE_QUALITY,
+        0, "Segoe UI");
+
+    void DeleteClockFonts()
+    {
+        if (_clockTimeFont != default)
+            PInvoke.DeleteObject((HGDIOBJ)_clockTimeFont.Value);
+        if (_clockDateFont != default)
+            PInvoke.DeleteObject((HGDIOBJ)_clockDateFont.Value);
+        _clockTimeFont = _clockDateFont = default;
     }
 
     /// <summary>Group header: chevron (collapsed ›, expanded ⌄), name, window count; underlined.</summary>
@@ -468,5 +535,6 @@ internal sealed unsafe class Renderer : IDisposable
             PInvoke.DeleteObject((HGDIOBJ)_groupFont.Value);
         if (_chevronFont != default)
             PInvoke.DeleteObject((HGDIOBJ)_chevronFont.Value);
+        DeleteClockFonts();
     }
 }

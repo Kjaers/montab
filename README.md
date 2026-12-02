@@ -47,7 +47,9 @@ private memory with a panel on every monitor, ~0% CPU when idle.
 - Tray icon: left click hides and restores every panel at once (the icon dims,
   per-monitor settings are kept), right click opens the monitor menu.
 - Panels never cover the taskbar; with an auto-hide taskbar the bottom strip
-  of the panel stays empty and the taskbar slides over it.
+  of the panel is kept free and the taskbar slides over it. While the taskbar
+  is hidden, that strip shows the time and date (in your regional format;
+  "Clock when taskbar hides" in settings turns it off).
 - Settings are stored in `%APPDATA%\montab\settings.json` (per monitor: edge,
   width, whether the panel is shown; plus the global settings and groups) and
   saved crash-safely: a crash mid-save can't corrupt the file.

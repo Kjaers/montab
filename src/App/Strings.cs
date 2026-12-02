@@ -26,6 +26,7 @@ internal static class Strings
     public static string Scale => Russian ? "Масштаб" : "Scale";
     public static string ExpandByDefault => Russian ? "Превью по умолчанию" : "Expand windows by default";
     public static string HoverMagnifier => Russian ? "Лупа над развёрнутым превью" : "Magnify expanded previews";
+    public static string ShowClock => Russian ? "Часы, когда таскбар скрыт" : "Clock when taskbar hides";
     public static string MagnifierDelay => Russian ? "Задержка лупы" : "Magnifier delay";
     public static string ScreenShareProtection => Russian ? "Скрывать заголовки окон" : "Screen share protection";
     // Portable mode

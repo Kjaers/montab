@@ -252,3 +252,8 @@ DeleteFileW
 // crash-safe settings save: write temp, flush, atomic replace
 FlushFileBuffers
 MoveFileExW
+
+// clock in the auto-hide taskbar strip (user locale formatting)
+GetTimeFormatEx
+GetDateFormatEx
+GetLocalTime

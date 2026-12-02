@@ -350,6 +350,7 @@ internal sealed unsafe class SettingsWindow
             v => (int)Math.Round(v) + " ms"));
         _rows.Add(new ToggleRow(Strings.ScreenShareProtection, () => settings.ScreenShareProtection,
             _host.SetScreenShareProtection));
+        _rows.Add(new ToggleRow(Strings.ShowClock, () => settings.ShowClock, _host.SetShowClock));
         _rows.Add(new ToggleRow(Strings.Autostart, Autostart.IsEnabled, _ => Autostart.Toggle()));
         _rows.Add(new ToggleRow(Strings.PortableMode, () => Settings.IsPortable,
             on => _portableFailed = !_host.SetPortable(on)));
