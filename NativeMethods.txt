@@ -248,3 +248,7 @@ DwmQueryThumbnailSourceSize
 
 // portable mode: leave portable mode by removing the file next to the exe
 DeleteFileW
+
+// crash-safe settings save: write temp, flush, atomic replace
+FlushFileBuffers
+MoveFileExW

@@ -46,9 +46,11 @@ private memory with a panel on every monitor, ~0% CPU when idle.
 - Popup notifications (toasts, banners, OSD) never get a tab.
 - Tray icon: left click hides and restores every panel at once (the icon dims,
   per-monitor settings are kept), right click opens the monitor menu.
-- Panels stop at the taskbar instead of running underneath it.
+- Panels never cover the taskbar; with an auto-hide taskbar the bottom strip
+  of the panel stays empty and the taskbar slides over it.
 - Settings are stored in `%APPDATA%\montab\settings.json` (per monitor: edge,
-  width, whether the panel is shown; plus the global settings and groups).
+  width, whether the panel is shown; plus the global settings and groups) and
+  saved crash-safely: a crash mid-save can't corrupt the file.
 
 ## Controls
 
@@ -63,7 +65,7 @@ private memory with a panel on every monitor, ~0% CPU when idle.
 | Right click a group header | Menu: move the group up/down, collapse/expand, edit the group |
 | Click ✕ in a title | Close that window |
 | Eye button (bottom left) | Screen share protection: blur all titles except the hovered row |
-| Cog button (bottom right) | Settings panel (Esc, ✕ or a click elsewhere closes it) |
+| Cog button (bottom right) | Settings panel (Esc, ✕ or a click elsewhere closes it; the wheel scrolls it if it doesn't fit) |
 | Mouse wheel | Scroll the list |
 | Drag the overlay scrollbar | Trackpad-friendly scrolling; the wide translucent bar appears at the outer edge on hover when the list overflows. ✕ buttons stay clickable through it |
 | Hover over a preview (0.7 s by default, adjustable) | Temporary ×5 magnifier; mouse movement pans; leaving the preview restores |

@@ -95,10 +95,6 @@ internal sealed unsafe class PanelWindow
 
     int _closeClickTick;
     int _closeClickX, _closeClickY;
-    // Last item click: the second click of a double click is ignored, so a double
-    // click acts like a single one even after the list reorders under the cursor.
-    int _itemClickTick;
-    int _itemClickX, _itemClickY;
 
     PressState _press;
     WindowItem? _pressItem;
@@ -1092,12 +1088,6 @@ internal sealed unsafe class PanelWindow
 
         if (HeaderAt(x, y) is { } header)
         {
-            // Same double-click guard as items: a fast second click mustn't undo the first
-            if (IsRepeatClick(_itemClickTick, _itemClickX, _itemClickY, x, y))
-                return;
-            _itemClickTick = Environment.TickCount;
-            _itemClickX = x;
-            _itemClickY = y;
             _host.ToggleGroupCollapsed(header.Group);
             return;
         }
@@ -1126,15 +1116,9 @@ internal sealed unsafe class PanelWindow
             return;
         }
 
-        // Acts instantly, like a taskbar button. The second click of a double click
-        // is swallowed — after a restore/minimize the list reorders and it would
-        // otherwise land on a different window.
-        if (IsRepeatClick(_itemClickTick, _itemClickX, _itemClickY, x, y))
-            return;
-        _itemClickTick = Environment.TickCount;
-        _itemClickX = x;
-        _itemClickY = y;
-
+        // Every click counts, however fast — no double-click handling: rows stay in place
+        // on focus/minimize/restore, so a quick second click lands on what you aimed at.
+        // (Only ✕ keeps a repeat guard: closing removes the row and the next one slides up.)
         var item = li.Window;
         // Shift+click minimizes; a plain click on the focused window minimizes it too
         if (shift || item.Hwnd == _tracker.ForegroundWindow)

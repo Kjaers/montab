@@ -58,7 +58,12 @@ internal static unsafe class TextFile
         }
     }
 
-    /// <summary>Перезаписывает файл текстом (UTF-8 без BOM); false — записать не удалось.</summary>
+    /// <summary>
+    /// Перезаписывает файл текстом (UTF-8 без BOM); false — записать не удалось.
+    /// Crash-safe: the text goes to "&lt;path&gt;.tmp", is flushed to disk, and only then
+    /// replaces the file in one atomic rename — a crash or power cut mid-save leaves either
+    /// the old file or the new one, never a half-written one.
+    /// </summary>
     public static bool Write(string path, string text)
     {
         byte[] bytes;
@@ -70,8 +75,9 @@ internal static unsafe class TextFile
                 PInvoke.WideCharToMultiByte(PInvoke.CP_UTF8, 0, (PCWSTR)c, text.Length, (PSTR)b, byteCount, default, null);
         }
 
+        string temp = path + ".tmp";
         HANDLE file;
-        fixed (char* p = path)
+        fixed (char* p = temp)
         {
             file = PInvoke.CreateFile(
                 p, (uint)GENERIC_ACCESS_RIGHTS.GENERIC_WRITE, FILE_SHARE_MODE.FILE_SHARE_NONE, null,
@@ -84,7 +90,14 @@ internal static unsafe class TextFile
         bool ok;
         fixed (byte* b = bytes)
             ok = PInvoke.WriteFile(file, b, (uint)bytes.Length, &written, null) && written == bytes.Length;
+        // On disk before the swap, so the rename can never expose unwritten data
+        ok = ok && PInvoke.FlushFileBuffers(file);
         PInvoke.CloseHandle(file);
+
+        ok = ok && PInvoke.MoveFileEx(temp, path,
+            MOVE_FILE_FLAGS.MOVEFILE_REPLACE_EXISTING | MOVE_FILE_FLAGS.MOVEFILE_WRITE_THROUGH);
+        if (!ok)
+            PInvoke.DeleteFile(temp); // don't leave a stray .tmp behind
         return ok;
     }
 }

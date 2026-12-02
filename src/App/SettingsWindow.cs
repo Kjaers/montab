@@ -191,6 +191,8 @@ internal sealed unsafe class SettingsWindow
     bool _portableFailed;
     // Where the flyout opened: x and the bottom edge stay fixed until it closes
     int _x, _bottom, _width;
+    // Scrolling when the rows don't fit the screen: offset, full content height, window height
+    int _scroll, _contentHeight, _viewHeight;
 
     /// <summary>The panel this flyout belongs to (its display's settings are shown).</summary>
     public PanelWindow Panel => _panel;
@@ -310,6 +312,7 @@ internal sealed unsafe class SettingsWindow
     void ShowPage(GroupSettings? page, bool focusName = false)
     {
         _page = page;
+        _scroll = 0;
         BuildPage();
         Relayout();
         if (!focusName)
@@ -498,11 +501,53 @@ internal sealed unsafe class SettingsWindow
             Apply(LayoutRows(_width));
     }
 
-    void Apply(int height)
+    /// <summary>
+    /// Size the window for <paramref name="contentHeight"/>, capped to the room between the
+    /// work area's top and the anchored bottom edge. Whatever doesn't fit scrolls (mouse
+    /// wheel) beneath the fixed title bar — on a small or scaled screen every row stays reachable.
+    /// </summary>
+    void Apply(int contentHeight)
     {
-        var monitor = _panel.Display.Rect;
-        int y = Math.Max(monitor.top, _bottom - height);
+        int top = WorkAreaTop();
+        int available = Math.Max(S(200), _bottom - top);
+#if DEBUG
+        // Dev aid: simulate a small screen (e.g. MONTAB_TEST_SETTINGS_HEIGHT=500) to try scrolling
+        if (int.TryParse(Environment.GetEnvironmentVariable("MONTAB_TEST_SETTINGS_HEIGHT"), out int testHeight) && testHeight > 0)
+            available = Math.Min(available, testHeight);
+#endif
+        int height = Math.Min(contentHeight, available);
+        _contentHeight = contentHeight;
+        _viewHeight = height;
+
+        int maxScroll = Math.Max(0, contentHeight - height);
+        if (_scroll > maxScroll)
+        {
+            _scroll = maxScroll;
+            LayoutRows(_width); // rows were placed for the old offset
+        }
+
+        int y = Math.Max(top, _bottom - height);
         PInvoke.SetWindowPos(_hwnd, TopmostAnchor, _x, y, _width, height, SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+        PositionEdits();
+        PInvoke.InvalidateRect(_hwnd, null, false);
+    }
+
+    int WorkAreaTop()
+    {
+        var mi = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+        return PInvoke.GetMonitorInfo(_panel.Display.Handle, ref mi) ? mi.rcWork.top : _panel.Display.Rect.top;
+    }
+
+    /// <summary>Scroll the rows (mouse wheel); the title bar stays put.</summary>
+    void ScrollBy(int delta)
+    {
+        int maxScroll = Math.Max(0, _contentHeight - _viewHeight);
+        int next = Math.Clamp(_scroll + delta, 0, maxScroll);
+        if (next == _scroll)
+            return;
+        _scroll = next;
+        _hoverRow = null;
+        LayoutRows(_width);
         PositionEdits();
         PInvoke.InvalidateRect(_hwnd, null, false);
     }
@@ -536,14 +581,17 @@ internal sealed unsafe class SettingsWindow
         _font = _titleFont = _smallFont = default;
     }
 
-    /// <summary>Row rectangles for the given width; returns the window height.</summary>
+    /// <summary>
+    /// Row rectangles for the given width, shifted up by the scroll offset; returns the full
+    /// content height (title + every row), i.e. the window height if nothing had to scroll.
+    /// </summary>
     int LayoutRows(int width)
     {
         int pad = S(PadLogical);
         int title = S(TitleLogical);
         _closeRect = new RECT { left = width - title, top = 0, right = width, bottom = title };
 
-        int y = title;
+        int y = title - _scroll;
         foreach (var row in _rows)
         {
             int h = row switch
@@ -557,7 +605,7 @@ internal sealed unsafe class SettingsWindow
             row.Bounds = new RECT { left = pad, top = y, right = width - pad, bottom = y + h };
             y += h;
         }
-        return y;
+        return y + _scroll;
     }
 
     /// <summary>Flow the chips left to right, wrapping; returns the row height.</summary>
@@ -627,8 +675,12 @@ internal sealed unsafe class SettingsWindow
             if (edit == default)
                 continue;
             var inner = EditInside(field);
+            // A text field is a real child window: it would draw over the title bar when
+            // scrolled beneath it, so hide it unless it is fully inside the rows area
+            bool visible = inner.top >= S(TitleLogical) && inner.bottom <= _viewHeight;
             PInvoke.SetWindowPos(edit, default, inner.left, inner.top, inner.right - inner.left, inner.bottom - inner.top,
-                SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+                SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE |
+                (visible ? SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW : SET_WINDOW_POS_FLAGS.SWP_HIDEWINDOW));
         }
     }
 
@@ -852,6 +904,13 @@ internal sealed unsafe class SettingsWindow
                 return new LRESULT((nint)_editBrush.Value);
             }
 
+            case PInvoke.WM_MOUSEWHEEL:
+            {
+                int delta = (short)((wParam.Value >> 16) & 0xFFFF);
+                ScrollBy(-delta * S(48) / 120);
+                return new LRESULT(0);
+            }
+
             case PInvoke.WM_KEYDOWN:
                 if (wParam.Value == VkEscape)
                 {
@@ -892,6 +951,8 @@ internal sealed unsafe class SettingsWindow
             PostClose();
             return;
         }
+        if (y < S(TitleLogical))
+            return; // rows scrolled beneath the title bar can't be clicked through it
 
         Row? hit = null;
         foreach (var row in _rows)
@@ -981,7 +1042,7 @@ internal sealed unsafe class SettingsWindow
         Row? hoverRow = null;
         foreach (var row in _rows)
         {
-            if (row is LinkRow && Inside(row.Bounds, x, y))
+            if (row is LinkRow && y >= S(TitleLogical) && Inside(row.Bounds, x, y))
             {
                 hoverRow = row;
                 break;
@@ -1035,7 +1096,20 @@ internal sealed unsafe class SettingsWindow
             PInvoke.SetBkMode(dc, BACKGROUND_MODE.TRANSPARENT);
 
             Fill(dc, client, Background);
-            Frame(dc, client, BorderColor);
+
+            // Rows first: scrolled ones may reach under the title bar, which is painted over them
+            bool firstSection = true;
+            foreach (var row in _rows)
+            {
+                DrawRow(dc, row, firstSection);
+                if (row is SectionRow)
+                    firstSection = false;
+            }
+
+            int titleHeight = S(TitleLogical);
+            Fill(dc, client with { bottom = titleHeight }, Background);
+            if (_scroll > 0)
+                Fill(dc, client with { top = titleHeight - 1, bottom = titleHeight }, BorderColor); // content runs under here
 
             int pad = S(PadLogical);
             var title = new RECT { left = pad, top = 0, right = _closeRect.left, bottom = _closeRect.bottom };
@@ -1046,13 +1120,17 @@ internal sealed unsafe class SettingsWindow
             Text(dc, "✕", _closeRect, _font, _closeHover ? White : TextDim,
                 DRAW_TEXT_FORMAT.DT_SINGLELINE | DRAW_TEXT_FORMAT.DT_VCENTER | DRAW_TEXT_FORMAT.DT_CENTER);
 
-            bool firstSection = true;
-            foreach (var row in _rows)
+            // Thin scroll indicator along the right edge when the rows don't all fit
+            int rowsView = _viewHeight - titleHeight, rowsContent = _contentHeight - titleHeight;
+            if (rowsContent > rowsView && rowsView > 0)
             {
-                DrawRow(dc, row, firstSection);
-                if (row is SectionRow)
-                    firstSection = false;
+                int thumb = Math.Max(S(24), rowsView * rowsView / rowsContent);
+                int thumbTop = titleHeight + (rowsView - thumb) * _scroll / (rowsContent - rowsView);
+                var bar = new RECT { left = width - S(7), top = thumbTop + S(2), right = width - S(3), bottom = thumbTop + thumb - S(2) };
+                Round(dc, bar, S(4), ControlEdge, ControlEdge);
             }
+
+            Frame(dc, client, BorderColor);
 
             PInvoke.BitBlt(hdc, 0, 0, width, height, dc, 0, 0, ROP_CODE.SRCCOPY);
             PInvoke.SelectObject(dc, oldBmp);
