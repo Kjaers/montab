@@ -475,7 +475,8 @@ internal sealed unsafe class SettingsWindow
             _x = _panel.MonitorSettings.Edge == DockEdge.Right
                 ? panelRect.left - _width - gap
                 : panelRect.right + gap;
-            _bottom = panelRect.bottom - gap;
+            // Above the footer, not down in an auto-hide taskbar's slot
+            _bottom = panelRect.bottom - _panel.BottomInset - gap;
         }
         else
         {

@@ -74,6 +74,8 @@ internal sealed unsafe class PanelWindow
     uint _dpi = 96;
     int _gripPx, _headerPx, _footerPx, _dragThresholdPx, _repeatRadiusPx, _wheelStepPx;
     FooterButton _footerHover;
+    /// <summary>Height of the bottom auto-hide taskbar's slot: painted background, no content.</summary>
+    int _bottomInsetPx;
     /// <summary>Item under the pointer — its title stays readable under screen share protection.</summary>
     WindowItem? _hoverItem;
 
@@ -130,6 +132,9 @@ internal sealed unsafe class PanelWindow
     public uint SystemDpi => _systemDpi;
 
     public bool TryGetScreenRect(out RECT rect) => PInvoke.GetWindowRect(_hwnd, out rect);
+
+    /// <summary>Empty strip at the panel's bottom kept for an auto-hide taskbar (pixels).</summary>
+    public int BottomInset => _bottomInsetPx;
 
     public void Create(HINSTANCE hInstance, DisplayInfo display)
     {
@@ -264,7 +269,7 @@ internal sealed unsafe class PanelWindow
                 case PInvoke.ABN_FULLSCREENAPP:
                     // Полноэкранное приложение: уходим вниз z-order, потом возвращаемся.
                     bool fullscreen = lParam.Value != 0;
-                    PInvoke.SetWindowPos(_hwnd, fullscreen ? BottomAnchor : TopmostAnchor,
+                    PInvoke.SetWindowPos(_hwnd, fullscreen ? BottomAnchor : ZAnchor(),
                         0, 0, 0, 0,
                         SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE |
                         SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
@@ -280,7 +285,9 @@ internal sealed unsafe class PanelWindow
                 break;
 
             case PInvoke.WM_PAINT:
-                PInvoke.GetClientRect(hwnd, out RECT client);
+                // Everything lives above the auto-hide taskbar's slot; the slot itself is
+                // just painted background (the taskbar slides over it)
+                var client = ContentRect();
                 _groups = _grouper.Build(CollectMine(), _host.Settings);
                 _layoutItems = _layout.Compute(_groups, client, _dpi, _scrollOffset);
                 int maxScroll = Math.Max(0, _layout.TotalHeight - (client.bottom - client.top));
@@ -295,7 +302,7 @@ internal sealed unsafe class PanelWindow
                     PInvoke.InvalidateRect(hwnd, null, false);
                 _renderer.Paint(hwnd, _layoutItems, _tracker.ForegroundWindow, _dpi, _hoverClose,
                     _press == PressState.Dragging ? _pressItem : null, _footerHover,
-                    _host.Settings.ScreenShareProtection, _hoverItem, _layout.Headers, _hoverHeader);
+                    _host.Settings.ScreenShareProtection, _hoverItem, _layout.Headers, _hoverHeader, _bottomInsetPx);
                 _scrollbar?.Update(_layout.TotalHeight, client.bottom - client.top, _scrollOffset, _pointerNearby);
                 return new LRESULT(0);
 
@@ -341,7 +348,7 @@ internal sealed unsafe class PanelWindow
                 {
                     _resizing = true;
                     // Панель могла быть утоплена fullscreen-приложением — вернуть наверх
-                    PInvoke.SetWindowPos(hwnd, TopmostAnchor, 0, 0, 0, 0,
+                    PInvoke.SetWindowPos(hwnd, ZAnchor(), 0, 0, 0, 0,
                         SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE |
                         SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
                     PInvoke.SetCapture(hwnd);
@@ -470,11 +477,12 @@ internal sealed unsafe class PanelWindow
             var rc = _appBar.SetPos(_mon.Edge, PanelBand(), PanelWidth());
             // MoveWindow недостаточно: бит WS_EX_TOPMOST может рассинхронизироваться
             // с фактической z-позицией — переутверждаем topmost при каждом размещении.
-            PInvoke.SetWindowPos(_hwnd, TopmostAnchor,
+            PInvoke.SetWindowPos(_hwnd, ZAnchor(),
                 rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
                 SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+            UpdateBottomInset(rc);
             SetDpi(PInvoke.GetDpiForWindow(_hwnd));
-            _scrollbar?.Layout(rc, _dpi, _mon.Edge == DockEdge.Right, _headerPx, _footerPx);
+            _scrollbar?.Layout(rc, _dpi, _mon.Edge == DockEdge.Right, _headerPx, _footerPx + _bottomInsetPx);
         }
         finally
         {
@@ -501,12 +509,11 @@ internal sealed unsafe class PanelWindow
     }
 
     /// <summary>
-    /// Лёгкая установка размера БЕЗ переговоров с shell — только в процессе drag,
-    /// чтобы максимизированные окна не переезжали и не мерцали на каждом шаге.
-    /// </summary>
-    /// <summary>
-    /// Monitor strip the panel may occupy: full monitor width, but vertically only the work
-    /// area — a top/bottom taskbar must not cover the panel's header or its footer cog.
+    /// Monitor strip the panel may occupy: full monitor width, vertically the work area.
+    /// An auto-hide taskbar takes no work area: at the bottom the panel still runs to the
+    /// edge, keeps the taskbar's slot empty (<see cref="UpdateBottomInset"/>) and sits just
+    /// beneath the taskbar in z-order (<see cref="ZAnchor"/>), so the taskbar slides over
+    /// plain panel background. At the top the slot is simply left out.
     /// </summary>
     RECT PanelBand()
     {
@@ -519,17 +526,14 @@ internal sealed unsafe class PanelWindow
             band.bottom = mi.rcWork.bottom;
         }
 
-        // An auto-hide taskbar takes no work area, yet slides over this strip when it pops up:
-        // keep its slot free so it isn't covered by the panel (nor covers the footer buttons)
         band.top = Math.Max(band.top, monitor.top + AutoHideBarThickness(PInvoke.ABE_TOP));
-        band.bottom = Math.Min(band.bottom, monitor.bottom - AutoHideBarThickness(PInvoke.ABE_BOTTOM));
         if (band.bottom <= band.top)
             band = monitor; // never collapse the panel because of odd shell geometry
         return band;
     }
 
-    /// <summary>Height of an auto-hide taskbar on the given top/bottom edge of this monitor; 0 if none.</summary>
-    int AutoHideBarThickness(uint edge)
+    /// <summary>The auto-hide taskbar on the given top/bottom edge of this monitor; default if none.</summary>
+    HWND AutoHideBar(uint edge)
     {
         var abd = new Windows.Win32.UI.Shell.APPBARDATA
         {
@@ -538,25 +542,56 @@ internal sealed unsafe class PanelWindow
             rc = _display.Rect,
         };
         nuint bar = PInvoke.SHAppBarMessage(PInvoke.ABM_GETAUTOHIDEBAREX, ref abd);
-        if (bar == 0 || !PInvoke.GetWindowRect(new HWND((nint)bar), out RECT r))
+        return bar == 0 ? default : new HWND((nint)bar);
+    }
+
+    /// <summary>Height of an auto-hide taskbar on the given top/bottom edge of this monitor; 0 if none.</summary>
+    int AutoHideBarThickness(uint edge)
+    {
+        var bar = AutoHideBar(edge);
+        if (bar == default || !PInvoke.GetWindowRect(bar, out RECT r))
             return 0;
         // The hidden bar keeps its full size (it's just moved mostly off-screen); cap the
         // thickness so a misreported rect can't swallow the panel
-        return Math.Clamp(r.bottom - r.top, 0, (_display.Height) / 4);
+        return Math.Clamp(r.bottom - r.top, 0, _display.Height / 4);
     }
 
     /// <summary>
-    /// The panel's height no longer matches its strip (an auto-hide taskbar was switched
-    /// on/off, the work area changed): it needs to be placed again.
+    /// Where the panel goes in z-order: directly beneath this monitor's bottom auto-hide
+    /// taskbar if there is one (still above every normal window), so the taskbar slides
+    /// over the panel instead of under it; otherwise simply topmost.
+    /// </summary>
+    HWND ZAnchor()
+    {
+        var bar = AutoHideBar(PInvoke.ABE_BOTTOM);
+        return bar != default && bar != _hwnd ? bar : TopmostAnchor;
+    }
+
+    /// <summary>Empty strip at the bottom of the panel where a bottom auto-hide taskbar pops up.</summary>
+    void UpdateBottomInset(RECT panel)
+    {
+        int thickness = AutoHideBarThickness(PInvoke.ABE_BOTTOM);
+        _bottomInsetPx = thickness == 0 ? 0 : Math.Max(0, panel.bottom - (_display.Rect.bottom - thickness));
+    }
+
+    /// <summary>
+    /// The panel's height no longer matches its strip, or an auto-hide taskbar appeared or
+    /// went away (the slot at the bottom changes): it needs to be placed again.
     /// </summary>
     public bool NeedsRefit()
     {
         if (_hwnd == default || _resizing || !PInvoke.GetWindowRect(_hwnd, out RECT wnd))
             return false;
         var band = PanelBand();
-        return wnd.top != band.top || wnd.bottom != band.bottom;
+        int thickness = AutoHideBarThickness(PInvoke.ABE_BOTTOM);
+        int inset = thickness == 0 ? 0 : Math.Max(0, wnd.bottom - (_display.Rect.bottom - thickness));
+        return wnd.top != band.top || wnd.bottom != band.bottom || inset != _bottomInsetPx;
     }
 
+    /// <summary>
+    /// Лёгкая установка размера БЕЗ переговоров с shell — только в процессе drag,
+    /// чтобы максимизированные окна не переезжали и не мерцали на каждом шаге.
+    /// </summary>
     void DragSetSize(bool keepZOrder = false)
     {
         var rc = PanelBand();
@@ -566,7 +601,7 @@ internal sealed unsafe class PanelWindow
         else
             rc.left = rc.right - width;
 
-        PInvoke.SetWindowPos(_hwnd, TopmostAnchor,
+        PInvoke.SetWindowPos(_hwnd, ZAnchor(),
             rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
             SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | (keepZOrder ? SET_WINDOW_POS_FLAGS.SWP_NOZORDER : 0));
         // WM_PAINT низкоприоритетен и при потоке WM_MOUSEMOVE запаздывает —
@@ -606,7 +641,7 @@ internal sealed unsafe class PanelWindow
         CancelHoverZoom();
         SetDpi(_systemDpi);
         if (PInvoke.GetWindowRect(_hwnd, out RECT rc))
-            _scrollbar?.Layout(rc, _dpi, _mon.Edge == DockEdge.Right, _headerPx, _footerPx);
+            _scrollbar?.Layout(rc, _dpi, _mon.Edge == DockEdge.Right, _headerPx, _footerPx + _bottomInsetPx);
         Invalidate();
     }
 
@@ -626,18 +661,26 @@ internal sealed unsafe class PanelWindow
         _host.Save();
     }
 
-    bool IsInFooter(int clientY)
+    /// <summary>
+    /// Footer — or below it, the auto-hide taskbar's slot. Neither is part of the list, and
+    /// neither starts a panel drag.
+    /// </summary>
+    bool IsInFooter(int clientY) => clientY >= ContentRect().bottom - _footerPx;
+
+    /// <summary>Client area minus the auto-hide taskbar's slot at the bottom.</summary>
+    RECT ContentRect()
     {
         PInvoke.GetClientRect(_hwnd, out RECT rc);
-        return clientY >= rc.bottom - _footerPx;
+        rc.bottom = Math.Max(rc.top, rc.bottom - _bottomInsetPx);
+        return rc;
     }
 
     FooterButton FooterButtonAt(int clientX, int clientY)
     {
-        if (!IsInFooter(clientY))
-            return FooterButton.None;
-        PInvoke.GetClientRect(_hwnd, out RECT rc);
-        return LayoutEngine.FooterButtonAt(rc, clientX);
+        var content = ContentRect();
+        if (!IsInFooter(clientY) || clientY >= content.bottom)
+            return FooterButton.None; // the taskbar slot below the footer isn't a button
+        return LayoutEngine.FooterButtonAt(content, clientX);
     }
 
     void UpdateFooterHover(int clientX, int clientY)
@@ -676,7 +719,7 @@ internal sealed unsafe class PanelWindow
     /// <summary>Абсолютный скролл ленты (колесо и драг скроллбара).</summary>
     internal void SetScrollOffset(int offset)
     {
-        PInvoke.GetClientRect(_hwnd, out RECT client);
+        var client = ContentRect();
         int maxScroll = Math.Max(0, _layout.TotalHeight - (client.bottom - client.top));
         offset = Math.Clamp(offset, 0, maxScroll);
 

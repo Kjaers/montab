@@ -56,7 +56,8 @@ internal sealed unsafe class Renderer : IDisposable
     public void Paint(HWND hwnd, IReadOnlyList<LayoutItem> layout, HWND activeWindow, uint dpi,
         WindowItem? hoverClose = null, WindowItem? dragged = null,
         FooterButton footerHover = FooterButton.None, bool protect = false, WindowItem? revealed = null,
-        IReadOnlyList<GroupHeaderLayout>? headers = null, GroupSettings? hoverHeader = null)
+        IReadOnlyList<GroupHeaderLayout>? headers = null, GroupSettings? hoverHeader = null,
+        int bottomInset = 0)
     {
         SetDpi(dpi);
 
@@ -105,7 +106,15 @@ internal sealed unsafe class Renderer : IDisposable
             var header = new RECT { left = client.left, top = client.top, right = client.right, bottom = client.top + _header };
             PInvoke.FillRect(_memDc, in header, _bgBrush);
             DrawHeaderGrip(client);
-            DrawFooter(client, footerHover, protect);
+            // Footer sits above the auto-hide taskbar's slot; the slot is plain background
+            // (rows scrolled down there are painted over) — the taskbar slides over it
+            var content = client with { bottom = Math.Max(client.top, client.bottom - bottomInset) };
+            DrawFooter(content, footerHover, protect);
+            if (bottomInset > 0)
+            {
+                var slot = client with { top = content.bottom };
+                PInvoke.FillRect(_memDc, in slot, _bgBrush);
+            }
 
             PInvoke.BitBlt(hdc, 0, 0, width, height, _memDc, 0, 0, ROP_CODE.SRCCOPY);
         }
