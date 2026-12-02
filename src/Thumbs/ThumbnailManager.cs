@@ -27,21 +27,36 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
     /// <summary>Затенение превью активного окна (255 = непрозрачно).</summary>
     const byte ActiveOpacity = 110;
 
-    public void Sync(IReadOnlyList<LayoutItem> layout, RECT client, HWND activeWindow)
+    /// <param name="viewport">
+    /// Visible part of the list (between the fixed header and footer). DWM draws thumbnails
+    /// over the panel's own painting, so a preview partly scrolled under the header or footer
+    /// is cropped to the viewport — otherwise it would cover them.
+    /// </param>
+    /// <returns>
+    /// true — a minimized window's preview turned out to have different proportions than the
+    /// layout assumed (now corrected in its Aspect); the caller should lay out again.
+    /// </returns>
+    public bool Sync(IReadOnlyList<LayoutItem> layout, RECT viewport, HWND activeWindow)
     {
         _wanted.Clear();
+        bool aspectChanged = false;
 
         foreach (var li in layout)
         {
             if (li.IsStrip)
                 continue;
-            if (li.Preview.bottom <= client.top || li.Preview.top >= client.bottom)
+
+            var dest = LayoutEngine.FitRect(li.Preview, li.Window.Aspect);
+            int visibleTop = Math.Max(dest.top, viewport.top);
+            int visibleBottom = Math.Min(dest.bottom, viewport.bottom);
+            if (visibleBottom <= visibleTop)
                 continue; // вне viewport — поток не нужен
+            bool clipped = visibleTop > dest.top || visibleBottom < dest.bottom;
 
             HWND source = li.Window.Hwnd;
             _wanted.Add(source);
 
-            bool wantCustomSource = li.Window.Zoom > 1.001;
+            bool wantCustomSource = li.Window.Zoom > 1.001 || clipped;
 
             if (_thumbs.TryGetValue(source, out var state) && state.CustomSource && !wantCustomSource)
             {
@@ -60,7 +75,48 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
                 _thumbs[source] = state;
             }
 
-            var dest = LayoutEngine.FitRect(li.Preview, li.Window.Aspect);
+            // A minimized window's client rect is the tiny iconic strip; the image DWM kept is
+            // the whole window as it last looked — ask DWM for its size instead.
+            bool minimized = li.Window.IsMinimized;
+            int sourceW, sourceH;
+            if (minimized)
+            {
+                PInvoke.DwmQueryThumbnailSourceSize(state.Thumb, out SIZE kept);
+                sourceW = kept.cx;
+                sourceH = kept.cy;
+                if (sourceW > 0 && sourceH > 0)
+                {
+                    double aspect = (double)sourceW / sourceH;
+                    if (aspect is >= 0.2 and <= 4.5 && Math.Abs(aspect - li.Window.Aspect) >= 0.01)
+                    {
+                        li.Window.Aspect = aspect;
+                        aspectChanged = true;
+                    }
+                }
+            }
+            else
+            {
+                PInvoke.GetClientRect(source, out RECT client);
+                sourceW = client.right - client.left;
+                sourceH = client.bottom - client.top;
+            }
+
+            RECT sourceRect = default;
+            if (wantCustomSource)
+            {
+                sourceRect = ComputeSourceRect(li.Window, sourceW, sourceH);
+                if (clipped)
+                {
+                    // Show only the matching vertical slice of the source
+                    double scale = (sourceRect.bottom - sourceRect.top) / (double)(dest.bottom - dest.top);
+                    int srcTop = sourceRect.top;
+                    sourceRect.top = srcTop + (int)Math.Round((visibleTop - dest.top) * scale);
+                    sourceRect.bottom = srcTop + (int)Math.Round((visibleBottom - dest.top) * scale);
+                    dest.top = visibleTop;
+                    dest.bottom = visibleBottom;
+                }
+            }
+
             var props = new DWM_THUMBNAIL_PROPERTIES
             {
                 // rcSource задаём только при zoom>1: у окна в переходной геометрии
@@ -70,10 +126,11 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
                           PInvoke.DWM_TNP_OPACITY | PInvoke.DWM_TNP_SOURCECLIENTAREAONLY |
                           (wantCustomSource ? PInvoke.DWM_TNP_RECTSOURCE : 0),
                 rcDestination = dest,
-                rcSource = wantCustomSource ? ComputeSourceRect(li.Window) : default,
+                rcSource = sourceRect,
                 opacity = source == activeWindow ? ActiveOpacity : (byte)255,
                 fVisible = true,
-                fSourceClientAreaOnly = true,
+                // The kept image of a minimized window is the whole window, frame included
+                fSourceClientAreaOnly = !minimized,
             };
             PInvoke.DwmUpdateThumbnailProperties(state.Thumb, &props);
 
@@ -95,16 +152,15 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
         }
         foreach (var hwnd in _stale)
             _thumbs.Remove(hwnd);
+        return aspectChanged;
     }
 
     /// <summary>
     /// Видимая область источника: всё окно при zoom=1, иначе фрагмент 1/zoom
     /// вокруг нормализованного центра (Ctrl+zoom или временный hold-zoom).
     /// </summary>
-    static RECT ComputeSourceRect(WindowItem item)
+    static RECT ComputeSourceRect(WindowItem item, int sw, int sh)
     {
-        PInvoke.GetClientRect(item.Hwnd, out RECT rc);
-        int sw = rc.right - rc.left, sh = rc.bottom - rc.top;
         double zoom = item.Zoom;
         if (sw <= 0 || sh <= 0 || zoom <= 1.001)
             return new RECT { left = 0, top = 0, right = Math.Max(sw, 1), bottom = Math.Max(sh, 1) };

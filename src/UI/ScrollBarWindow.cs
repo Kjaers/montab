@@ -97,14 +97,14 @@ internal sealed unsafe class ScrollBarWindow
             PInvoke.DestroyWindow(_hwnd);
     }
 
-    /// <summary>Полоса у внешнего края панели (экранные координаты), от «ручки» до низа.</summary>
-    public void Layout(RECT panelScreen, uint dpi, bool dockRight, int topOffset)
+    /// <summary>Полоса у внешнего края панели (экранные координаты), от «ручки» до футера.</summary>
+    public void Layout(RECT panelScreen, uint dpi, bool dockRight, int topOffset, int bottomOffset)
     {
         _width = LayoutEngine.Scale(WidthLogical, dpi);
         _minThumbPx = LayoutEngine.Scale(MinThumbLogical, dpi);
         int x = dockRight ? panelScreen.right - _width : panelScreen.left;
         int y = panelScreen.top + topOffset;
-        _height = panelScreen.bottom - y;
+        _height = Math.Max(0, panelScreen.bottom - bottomOffset - y);
         PInvoke.SetWindowPos(_hwnd, default, x, y, _width, _height,
             SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER);
         if (_visible)

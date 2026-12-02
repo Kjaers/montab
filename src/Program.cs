@@ -16,6 +16,9 @@ host.Start();
 
 while (PInvoke.GetMessage(out MSG msg, default, 0, 0))
 {
+    // Enter/Esc inside the settings flyout's text fields (the job IsDialogMessage does for dialogs)
+    if (SettingsWindow.PreTranslate(in msg))
+        continue;
     PInvoke.TranslateMessage(in msg);
     PInvoke.DispatchMessage(in msg);
 }

@@ -9,6 +9,9 @@ internal sealed class WindowItem
 {
     public required HWND Hwnd { get; init; }
     public string Title = "";
+
+    /// <summary>Program name (exe without ".exe"); what groups match on. Empty if unknown.</summary>
+    public string ExeName = "";
     public HICON Icon;
     public bool OwnsIcon;
 
@@ -17,6 +20,18 @@ internal sealed class WindowItem
 
     /// <summary>Свёрнуто системно — в ленте отображается полоской.</summary>
     public bool IsMinimized;
+
+    /// <summary>Shown as a live preview (right-click toggles); otherwise a compact row.</summary>
+    public bool Expanded;
+
+    /// <summary>
+    /// A minimized window right-clicked to show its last image. Separate from <see cref="Expanded"/>:
+    /// minimized windows stay rows unless asked; reset whenever the window minimizes or restores.
+    /// </summary>
+    public bool MinimizedExpanded;
+
+    /// <summary>Whether it is drawn as a preview (otherwise a row), given its current state.</summary>
+    public bool ShowsPreview => IsMinimized ? MinimizedExpanded : Expanded;
 
     /// <summary>Соотношение сторон клиентской области источника (w/h).</summary>
     public double Aspect = 16.0 / 10.0;

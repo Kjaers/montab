@@ -221,3 +221,24 @@ GENERIC_ACCESS_RIGHTS
 MultiByteToWideChar
 WideCharToMultiByte
 CP_UTF8
+
+// settings flyout
+RoundRect
+CreatePen
+DwmSetWindowAttribute
+WM_KEYDOWN
+WM_ACTIVATE
+GdiFlush
+
+// settings flyout: text fields
+SetWindowTextW
+SendMessageW
+SetFocus
+GetFocus
+SetBkColor
+WM_COMMAND
+WM_CTLCOLOREDIT
+WM_SETFONT
+
+// minimized previews: size of the image DWM kept
+DwmQueryThumbnailSourceSize

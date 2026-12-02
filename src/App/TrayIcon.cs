@@ -30,6 +30,7 @@ internal sealed unsafe class TrayIcon : IDisposable
     // Команды монитора: CmdMonitorBase + индекс * MonitorStride + действие
     const uint CmdAutostart = 1;
     const uint CmdExit = 2;
+    const uint CmdSettings = 3;
     const uint CmdMonitorBase = 100;
     const uint MonitorStride = 4;
     const uint MonitorToggle = 0;
@@ -342,6 +343,10 @@ internal sealed unsafe class TrayIcon : IDisposable
             }
 
             PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, null);
+            // The flyout sits next to a panel — unavailable while every panel is hidden
+            PInvoke.AppendMenu(menu,
+                MENU_ITEM_FLAGS.MF_STRING | (_host.HasPanels ? 0 : MENU_ITEM_FLAGS.MF_GRAYED),
+                CmdSettings, Strings.SettingsMenu);
             PInvoke.AppendMenu(menu, Check(MENU_ITEM_FLAGS.MF_STRING, Autostart.IsEnabled()),
                 CmdAutostart, Strings.Autostart);
             PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdExit, Strings.Exit);
@@ -393,6 +398,9 @@ internal sealed unsafe class TrayIcon : IDisposable
 
         switch (cmd)
         {
+            case CmdSettings:
+                _host.OpenSettingsNearCursor();
+                break;
             case CmdAutostart:
                 Autostart.Toggle();
                 break;

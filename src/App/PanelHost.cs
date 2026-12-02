@@ -52,6 +52,7 @@ internal sealed unsafe class PanelHost
         _switch.IsEligibleTarget = hwnd => _tracker.TryGet(hwnd, out var item) && !item.IsMinimized;
 
         RefreshDisplays();
+        _tracker.ExpandByDefault = _settings.ExpandByDefault;
         _tracker.Start();
         _switch.OnForegroundChanged(_tracker.ForegroundWindow);
     }
@@ -183,11 +184,188 @@ internal sealed unsafe class PanelHost
         RefreshDisplays();
     }
 
+    #region Settings (applied live from the settings flyout)
+
+    /// <summary>Default for new windows; also applied to every window open right now.</summary>
+    public void SetExpandByDefault(bool expand)
+    {
+        _settings.ExpandByDefault = expand;
+        _tracker.ExpandByDefault = expand;
+        _tracker.SetAllExpanded(expand);
+        _settings.Save();
+    }
+
+    /// <summary>Live while the slider moves; saved by <see cref="Save"/> on release.</summary>
+    public void SetUiScale(double scale)
+    {
+        scale = Math.Clamp(scale, Settings.MinUiScale, Settings.MaxUiScale);
+        if (Math.Abs(scale - _settings.UiScale) < 0.001)
+            return;
+        _settings.UiScale = scale;
+        foreach (var panel in _panels.Values)
+            panel.ApplyUiScale();
+    }
+
+    public void SetHoverMagnifier(bool enabled)
+    {
+        _settings.HoverMagnifier = enabled;
+        _settings.Save();
+    }
+
+    /// <summary>Live while the slider moves (read when the next hover starts); saved on release.</summary>
+    public void SetMagnifierDelay(int milliseconds)
+        => _settings.HoverMagnifierDelayMs = Math.Clamp(milliseconds, Settings.MinMagnifierDelayMs, Settings.MaxMagnifierDelayMs);
+
+    /// <summary>Footer eye button or the settings toggle: blur window titles on every panel.</summary>
+    public void SetScreenShareProtection(bool enabled)
+    {
+        _settings.ScreenShareProtection = enabled;
+        _settings.Save();
+        foreach (var panel in _panels.Values)
+            panel.Invalidate();
+        _settingsWindow?.Refresh();
+    }
+
+    #endregion
+
+    #region Groups
+
+    public void SetGrouping(bool enabled)
+    {
+        _settings.Grouping = enabled;
+        GroupsChanged();
+    }
+
+    public void ToggleGroupCollapsed(GroupSettings group)
+    {
+        group.Collapsed = !group.Collapsed;
+        GroupsChanged();
+    }
+
+    /// <summary>Priority change: place the group just before or after a neighbouring group.</summary>
+    public void MoveGroup(GroupSettings group, GroupSettings neighbour, bool before)
+    {
+        var groups = _settings.Groups;
+        if (group == neighbour || !groups.Remove(group))
+            return;
+        int index = groups.IndexOf(neighbour);
+        if (index < 0)
+            index = groups.Count;
+        else if (!before)
+            index++;
+        groups.Insert(index, group);
+        GroupsChanged();
+    }
+
+    /// <summary>New empty group, placed just above Ungrouped.</summary>
+    public GroupSettings AddGroup()
+    {
+        var group = new GroupSettings { Name = Strings.NewGroup };
+        int index = _settings.Groups.FindIndex(static g => g.IsUngrouped);
+        _settings.Groups.Insert(index < 0 ? _settings.Groups.Count : index, group);
+        GroupsChanged();
+        return group;
+    }
+
+    public void DeleteGroup(GroupSettings group)
+    {
+        if (group.IsUngrouped)
+            return; // the catch-all always exists
+        _settings.Groups.Remove(group);
+        GroupsChanged();
+    }
+
+    /// <summary>Any group edit: save and redraw every panel (and the flyout's summary rows).</summary>
+    public void GroupsChanged()
+    {
+        _settings.Save();
+        foreach (var panel in _panels.Values)
+            panel.Invalidate();
+        _settingsWindow?.Refresh();
+    }
+
+    #endregion
+
+    #region Settings flyout
+
+    SettingsWindow? _settingsWindow;
+
+    /// <summary>Cog click: open the flyout for this panel, or close it if it is already open there.</summary>
+    public void ToggleSettings(PanelWindow panel)
+    {
+        if (_settingsWindow is { } open && open.Panel == panel)
+        {
+            CloseSettings();
+            return;
+        }
+        OpenSettings(panel);
+    }
+
+    /// <param name="group">Open straight on this group's page (right-click → Edit group…).</param>
+    public void OpenSettings(PanelWindow panel, GroupSettings? group = null)
+    {
+        CloseSettings();
+        _settingsWindow = new SettingsWindow(this, panel, _hInstance, group);
+    }
+
+    /// <summary>From the tray: the panel on the monitor under the cursor, else any panel.</summary>
+    public void OpenSettingsNearCursor()
+    {
+        PInvoke.GetCursorPos(out System.Drawing.Point pt);
+        var monitor = PInvoke.MonitorFromPoint(pt, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST);
+        PanelWindow? target = null;
+        foreach (var panel in _panels.Values)
+        {
+            target ??= panel;
+            if (panel.Monitor == monitor)
+            {
+                target = panel;
+                break;
+            }
+        }
+        if (target is not null)
+            OpenSettings(target);
+    }
+
+    /// <summary>Settings need a panel to sit next to; none while all are hidden or disabled.</summary>
+    public bool HasPanels => _panels.Count > 0;
+
+    void CloseSettings()
+    {
+        _settingsWindow?.Close();
+        _settingsWindow = null;
+    }
+
+    /// <summary>Give focus back to the last app window the user was in (the tracker's foreground).</summary>
+    public void RestoreFocus()
+    {
+        var window = _tracker.ForegroundWindow;
+        if (window != default && PInvoke.IsWindow(window) && !PInvoke.IsIconic(window))
+            _switch.Activate(window);
+    }
+
+    /// <summary>The flyout destroyed itself (Esc, ✕, lost focus).</summary>
+    public void OnSettingsClosed(SettingsWindow window)
+    {
+        if (_settingsWindow == window)
+            _settingsWindow = null;
+    }
+
+    /// <summary>A panel is going away: a flyout attached to it goes too.</summary>
+    public void OnPanelDestroyed(PanelWindow panel)
+    {
+        if (_settingsWindow is { } open && open.Panel == panel)
+            CloseSettings();
+    }
+
+    #endregion
+
     public void Save() => _settings.Save();
 
     public void Exit()
     {
         _settings.Save();
+        CloseSettings();
 
         foreach (var panel in _panels.Values)
             panel.Destroy();

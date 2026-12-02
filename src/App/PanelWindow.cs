@@ -28,16 +28,15 @@ internal sealed unsafe class PanelWindow
     const uint CmdExit = 3;
     const uint CmdAutostart = 4;
     const uint CmdHide = 5;
+    const uint CmdSettings = 6;
 
-    const nuint ActivateTimerId = 1;
     const nuint HoverZoomTimerId = 2;
-    /// <summary>Окно ожидания второго клика по живому тайлу.</summary>
-    const uint ClickDelayMs = 150;
-    const uint HoverZoomDelayMs = 700;
     const double HoverZoomFactor = 5.0;
+    const nint MK_SHIFT = 0x0004;
     const nint MK_CONTROL = 0x0008;
 
-    enum PressState { None, Pressed, Dragging, PanelDrag }
+    /// <summary>RightPressed: right button down on a window — a drag reorders it, a click toggles its preview.</summary>
+    enum PressState { None, Pressed, RightPressed, Dragging, PanelDrag }
 
     static bool s_classRegistered;
     static readonly HWND TopmostAnchor = new(-1); // HWND_TOPMOST
@@ -69,20 +68,39 @@ internal sealed unsafe class PanelWindow
     bool _updatingPosition;
     bool _resizing;
 
-    // Предвычисленные размеры на текущий DPI
+    // Content sizes use the effective DPI = monitor DPI × UI scale from settings;
+    // the resize grip and click tolerances stay at monitor DPI.
+    uint _systemDpi = 96;
     uint _dpi = 96;
-    int _gripPx, _headerPx, _dragThresholdPx, _repeatRadiusPx, _wheelStepPx;
+    int _gripPx, _headerPx, _footerPx, _dragThresholdPx, _repeatRadiusPx, _wheelStepPx;
+    FooterButton _footerHover;
+    /// <summary>Item under the pointer — its title stays readable under screen share protection.</summary>
+    WindowItem? _hoverItem;
 
-    // Двойной клик детектируем сами: системный WM_LBUTTONDBLCLK ненадёжен,
-    // когда лента перестраивается после первого клика.
-    WindowItem? _pendingLabelItem; // живой тайл ждёт активации по таймеру
+    readonly GroupBuilder _grouper = new();
+    /// <summary>Groups as shown in the last frame (order matters for "move up/down").</summary>
+    IReadOnlyList<PanelGroup> _groups = [];
+    GroupSettings? _hoverHeader;
+    /// <summary>Group of the pressed item: drag-reorder stays inside it.</summary>
+    GroupSettings? _pressGroup;
+    /// <summary>The current reorder drag was started with the right button (ends on its release).</summary>
+    bool _dragWithRight;
+
+    const uint CmdGroupUp = 10;
+    const uint CmdGroupDown = 11;
+    const uint CmdGroupToggle = 12;
+    const uint CmdGroupEdit = 13;
+
     int _closeClickTick;
     int _closeClickX, _closeClickY;
+    // Last item click: the second click of a double click is ignored, so a double
+    // click acts like a single one even after the list reorders under the cursor.
+    int _itemClickTick;
+    int _itemClickX, _itemClickY;
 
     PressState _press;
     WindowItem? _pressItem;
     WindowItem? _hoverClose;
-    bool _swallowNextUp;
     int _pressX, _pressY;
 
     // Hover-лупа: наведение на превью без нажатий включает временный zoom+pan
@@ -103,6 +121,15 @@ internal sealed unsafe class PanelWindow
     public string Device => _display.Device;
 
     public HMONITOR Monitor => _display.Handle;
+
+    public DisplayInfo Display => _display;
+
+    public MonitorSettings MonitorSettings => _mon;
+
+    /// <summary>The monitor's DPI (without the UI scale) — the settings flyout sizes itself by it.</summary>
+    public uint SystemDpi => _systemDpi;
+
+    public bool TryGetScreenRect(out RECT rect) => PInvoke.GetWindowRect(_hwnd, out rect);
 
     public void Create(HINSTANCE hInstance, DisplayInfo display)
     {
@@ -254,16 +281,21 @@ internal sealed unsafe class PanelWindow
 
             case PInvoke.WM_PAINT:
                 PInvoke.GetClientRect(hwnd, out RECT client);
-                _layoutItems = _layout.Compute(CollectMine(), client, _dpi, _scrollOffset);
+                _groups = _grouper.Build(CollectMine(), _host.Settings);
+                _layoutItems = _layout.Compute(_groups, client, _dpi, _scrollOffset);
                 int maxScroll = Math.Max(0, _layout.TotalHeight - (client.bottom - client.top));
                 if (_scrollOffset > maxScroll)
                 {
                     _scrollOffset = maxScroll;
-                    _layoutItems = _layout.Compute(_mine, client, _dpi, _scrollOffset);
+                    _layoutItems = _layout.Compute(_groups, client, _dpi, _scrollOffset);
                 }
-                _thumbs?.Sync(_layoutItems, client, _tracker.ForegroundWindow);
+                var viewport = client with { top = client.top + _headerPx, bottom = client.bottom - _footerPx };
+                // A minimized preview learns its real proportions only from DWM — lay out again
+                if (_thumbs?.Sync(_layoutItems, viewport, _tracker.ForegroundWindow) == true)
+                    PInvoke.InvalidateRect(hwnd, null, false);
                 _renderer.Paint(hwnd, _layoutItems, _tracker.ForegroundWindow, _dpi, _hoverClose,
-                    _press == PressState.Dragging ? _pressItem : null);
+                    _press == PressState.Dragging ? _pressItem : null, _footerHover,
+                    _host.Settings.ScreenShareProtection, _hoverItem, _layout.Headers, _hoverHeader);
                 _scrollbar?.Update(_layout.TotalHeight, client.bottom - client.top, _scrollOffset, _pointerNearby);
                 return new LRESULT(0);
 
@@ -330,13 +362,6 @@ internal sealed unsafe class PanelWindow
                 break;
 
             case PInvoke.WM_LBUTTONUP:
-                if (_swallowNextUp)
-                {
-                    // Отпускание второго клика двойного — жест уже обработан на DOWN
-                    _swallowNextUp = false;
-                    EndPress();
-                    return new LRESULT(0);
-                }
                 if (_resizing)
                 {
                     PInvoke.ReleaseCapture(); // ресайз завершит WM_CAPTURECHANGED
@@ -353,34 +378,28 @@ internal sealed unsafe class PanelWindow
                 else
                 {
                     EndPress();
-                    OnClick(GetXLParam(lParam), GetYLParam(lParam), ((nint)wParam.Value & MK_CONTROL) != 0);
+                    OnClick(GetXLParam(lParam), GetYLParam(lParam),
+                        ((nint)wParam.Value & MK_CONTROL) != 0, ((nint)wParam.Value & MK_SHIFT) != 0);
                 }
                 return new LRESULT(0);
 
             case PInvoke.WM_RBUTTONDOWN:
-                return new LRESULT(0); // жест целиком обрабатывается на отпускании
+                OnRightPress(GetXLParam(lParam), GetYLParam(lParam));
+                return new LRESULT(0);
 
             case PInvoke.WM_RBUTTONUP:
+                if (_press == PressState.Dragging && _dragWithRight)
+                {
+                    EndPress(); // right-drag reorder finished — no click action
+                    return new LRESULT(0);
+                }
+                if (_press == PressState.RightPressed)
+                    EndPress();
                 OnRightClick(GetXLParam(lParam), GetYLParam(lParam));
                 return new LRESULT(0);
 
             case PInvoke.WM_TIMER:
-                if (wParam.Value == ActivateTimerId)
-                {
-                    PInvoke.KillTimer(hwnd, ActivateTimerId);
-                    if (_pendingLabelItem is { } pending)
-                    {
-                        _pendingLabelItem = null;
-                        if (!PInvoke.IsWindow(pending.Hwnd))
-                            break;
-                        // Клик по уже активному окну убирает его назад, а не переключает
-                        if (pending.Hwnd == _tracker.ForegroundWindow)
-                            SendToBottom(pending);
-                        else
-                            _switch.Activate(pending.Hwnd);
-                    }
-                }
-                else if (wParam.Value == HoverZoomTimerId)
+                if (wParam.Value == HoverZoomTimerId)
                 {
                     PInvoke.KillTimer(hwnd, HoverZoomTimerId);
                     TryBeginHoverZoom();
@@ -390,9 +409,13 @@ internal sealed unsafe class PanelWindow
             case PInvoke.WM_MOUSELEAVE:
                 CancelHoverZoom();
                 PointerMaybeGone();
-                if (_hoverClose is not null)
+                if (_hoverClose is not null || _footerHover != FooterButton.None || _hoverItem is not null
+                    || _hoverHeader is not null)
                 {
                     _hoverClose = null;
+                    _footerHover = FooterButton.None;
+                    _hoverHeader = null;
+                    _hoverItem = null; // pointer left: every title blurred again
                     PInvoke.InvalidateRect(hwnd, null, false);
                 }
                 break;
@@ -422,6 +445,7 @@ internal sealed unsafe class PanelWindow
                 return new LRESULT(0);
 
             case PInvoke.WM_DESTROY:
+                _host.OnPanelDestroyed(this);
                 _scrollbar?.Destroy();
                 _thumbs?.Dispose();
                 _renderer.Dispose();
@@ -443,14 +467,14 @@ internal sealed unsafe class PanelWindow
         _updatingPosition = true;
         try
         {
-            var rc = _appBar.SetPos(_mon.Edge, _display.Rect, PanelWidth());
+            var rc = _appBar.SetPos(_mon.Edge, PanelBand(), PanelWidth());
             // MoveWindow недостаточно: бит WS_EX_TOPMOST может рассинхронизироваться
             // с фактической z-позицией — переутверждаем topmost при каждом размещении.
             PInvoke.SetWindowPos(_hwnd, TopmostAnchor,
                 rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
                 SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
             SetDpi(PInvoke.GetDpiForWindow(_hwnd));
-            _scrollbar?.Layout(rc, _dpi, _mon.Edge == DockEdge.Right, _headerPx);
+            _scrollbar?.Layout(rc, _dpi, _mon.Edge == DockEdge.Right, _headerPx, _footerPx);
         }
         finally
         {
@@ -480,9 +504,25 @@ internal sealed unsafe class PanelWindow
     /// Лёгкая установка размера БЕЗ переговоров с shell — только в процессе drag,
     /// чтобы максимизированные окна не переезжали и не мерцали на каждом шаге.
     /// </summary>
-    void DragSetSize()
+    /// <summary>
+    /// Monitor strip the panel may occupy: full monitor width, but vertically only the work
+    /// area — a top/bottom taskbar must not cover the panel's header or its footer cog.
+    /// </summary>
+    RECT PanelBand()
     {
-        var rc = _display.Rect;
+        var band = _display.Rect;
+        var mi = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+        if (PInvoke.GetMonitorInfo(_display.Handle, ref mi) && mi.rcWork.bottom > mi.rcWork.top)
+        {
+            band.top = mi.rcWork.top;
+            band.bottom = mi.rcWork.bottom;
+        }
+        return band;
+    }
+
+    void DragSetSize(bool keepZOrder = false)
+    {
+        var rc = PanelBand();
         int width = PanelWidth();
         if (_mon.Edge == DockEdge.Left)
             rc.right = rc.left + width;
@@ -491,7 +531,7 @@ internal sealed unsafe class PanelWindow
 
         PInvoke.SetWindowPos(_hwnd, TopmostAnchor,
             rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
-            SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+            SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | (keepZOrder ? SET_WINDOW_POS_FLAGS.SWP_NOZORDER : 0));
         // WM_PAINT низкоприоритетен и при потоке WM_MOUSEMOVE запаздывает —
         // форсируем перерисовку немедленно.
         PInvoke.UpdateWindow(_hwnd);
@@ -508,17 +548,78 @@ internal sealed unsafe class PanelWindow
 
     #region Взаимодействие
 
-    /// <summary>Пересчёт кеша DPI-зависимых размеров (вызывается при смене DPI).</summary>
-    void SetDpi(uint dpi)
+    /// <summary>Пересчёт кеша DPI-зависимых размеров (смена DPI монитора или UI scale).</summary>
+    void SetDpi(uint systemDpi)
     {
-        if (dpi == _dpi && _gripPx != 0)
+        _systemDpi = systemDpi;
+        _dpi = (uint)Math.Max(1, Math.Round(systemDpi * _host.Settings.UiScale));
+        _gripPx = LayoutEngine.Scale(GripLogicalPx, systemDpi);
+        _headerPx = LayoutEngine.Scale(LayoutEngine.HeaderLogical, _dpi);
+        _footerPx = LayoutEngine.Scale(LayoutEngine.FooterLogical, _dpi);
+        _dragThresholdPx = LayoutEngine.Scale(8, systemDpi);
+        _repeatRadiusPx = LayoutEngine.Scale(16, systemDpi);
+        _wheelStepPx = LayoutEngine.Scale(60, _dpi); // px за один щелчок колеса
+    }
+
+    /// <summary>UI scale changed in settings: resize everything in the panel live.</summary>
+    public void ApplyUiScale()
+    {
+        if (_hwnd == default)
             return;
-        _dpi = dpi;
-        _gripPx = LayoutEngine.Scale(GripLogicalPx, dpi);
-        _headerPx = LayoutEngine.Scale(LayoutEngine.HeaderLogical, dpi);
-        _dragThresholdPx = LayoutEngine.Scale(8, dpi);
-        _repeatRadiusPx = LayoutEngine.Scale(16, dpi);
-        _wheelStepPx = LayoutEngine.Scale(60, dpi); // px за один щелчок колеса
+        CancelHoverZoom();
+        SetDpi(_systemDpi);
+        if (PInvoke.GetWindowRect(_hwnd, out RECT rc))
+            _scrollbar?.Layout(rc, _dpi, _mon.Edge == DockEdge.Right, _headerPx, _footerPx);
+        Invalidate();
+    }
+
+    /// <summary>Width slider in settings is moving: resize live without shell negotiation.</summary>
+    public void PreviewWidth(double percent)
+    {
+        _resizing = true; // work area is renegotiated once, in CommitWidth
+        _mon.WidthPercent = Math.Clamp(percent, Settings.MinWidthPercent, Settings.MaxWidthPercent);
+        DragSetSize(keepZOrder: true); // stay beneath the settings flyout while it is dragged
+    }
+
+    /// <summary>Width slider released: reserve the final width with the shell and save.</summary>
+    public void CommitWidth()
+    {
+        _resizing = false;
+        UpdatePosition();
+        _host.Save();
+    }
+
+    bool IsInFooter(int clientY)
+    {
+        PInvoke.GetClientRect(_hwnd, out RECT rc);
+        return clientY >= rc.bottom - _footerPx;
+    }
+
+    FooterButton FooterButtonAt(int clientX, int clientY)
+    {
+        if (!IsInFooter(clientY))
+            return FooterButton.None;
+        PInvoke.GetClientRect(_hwnd, out RECT rc);
+        return LayoutEngine.FooterButtonAt(rc, clientX);
+    }
+
+    void UpdateFooterHover(int clientX, int clientY)
+    {
+        var hover = FooterButtonAt(clientX, clientY);
+        if (hover == _footerHover)
+            return;
+        _footerHover = hover;
+        PInvoke.InvalidateRect(_hwnd, null, false);
+    }
+
+    void SetHoverItem(WindowItem? item)
+    {
+        if (item == _hoverItem)
+            return;
+        _hoverItem = item;
+        // Only the blur depends on it — no repaint needed otherwise
+        if (_host.Settings.ScreenShareProtection)
+            PInvoke.InvalidateRect(_hwnd, null, false);
     }
 
     /// <summary>Окна этого монитора в порядке общей ленты (список переиспользуется).</summary>
@@ -581,47 +682,102 @@ internal sealed unsafe class PanelWindow
 
     static bool Inside(RECT r, int x, int y) => x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 
-    LayoutItem? HitTest(int x, int y)
+    LayoutItem? HitTest(int x, int y) => ElementAt(x, y).Item;
+
+    /// <summary>
+    /// The row (or group header) at a point. Inside the list there are no dead zones: the
+    /// gaps between rows and the side padding belong to the nearest row or header, so a click
+    /// that just misses a row still lands on it instead of on "empty panel" (which would open
+    /// the panel menu or start dragging the panel). Only the space above the first and below
+    /// the last element counts as empty.
+    /// </summary>
+    (LayoutItem? Item, GroupHeaderLayout? Header) ElementAt(int x, int y)
     {
+        // Header and footer are fixed over the list: items scrolled beneath them can't be hit
+        if (y < _headerPx || IsInFooter(y))
+            return (null, null);
+
+        LayoutItem? nearestItem = null;
+        GroupHeaderLayout? nearestHeader = null;
+        int best = int.MaxValue;
+        int listTop = int.MaxValue, listBottom = int.MinValue;
+
         foreach (var li in _layoutItems)
         {
             if (Inside(li.Bounds, x, y))
-                return li;
+                return (li, null);
+            int distance = VerticalDistance(li.Bounds, y);
+            if (distance < best)
+            {
+                best = distance;
+                nearestItem = li;
+                nearestHeader = null;
+            }
+            listTop = Math.Min(listTop, li.Bounds.top);
+            listBottom = Math.Max(listBottom, li.Bounds.bottom);
         }
-        return null;
+        foreach (var header in _layout.Headers)
+        {
+            if (Inside(header.Bounds, x, y))
+                return (null, header);
+            int distance = VerticalDistance(header.Bounds, y);
+            if (distance < best)
+            {
+                best = distance;
+                nearestItem = null;
+                nearestHeader = header;
+            }
+            listTop = Math.Min(listTop, header.Bounds.top);
+            listBottom = Math.Max(listBottom, header.Bounds.bottom);
+        }
+
+        if (y < listTop || y >= listBottom)
+            return (null, null); // really empty: above the first or below the last row
+        return (nearestItem, nearestHeader);
     }
+
+    static int VerticalDistance(RECT r, int y) => y < r.top ? r.top - y : y >= r.bottom ? y - r.bottom + 1 : 0;
 
     void OnPress(int x, int y, bool ctrl)
     {
+        // Footer buttons and group headers act on release and never drag the panel
+        if (IsInFooter(y) || HeaderAt(x, y) is not null)
+            return;
+
         // «Ручка» сверху или пустая зона — перетаскивание всей панели
         if (y < _headerPx || HitTest(x, y) is not { } li)
         {
-            CancelPendingActivation();
             _press = PressState.PanelDrag;
             PInvoke.SetCapture(_hwnd);
             PInvoke.SetCursor(SizeAllCursor);
             return;
         }
 
-        // Второй клик двойного детектируем уже по НАЖАТИЮ (до отпускания
-        // проходит ещё ~100 мс — окно ожидания успевало истечь): сворачиваем
-        // окно системно прямо здесь, а его отпускание глотаем.
-        if (_pendingLabelItem == li.Window && !li.IsStrip)
-        {
-            CancelPendingActivation();
-            _swallowNextUp = true;
-            Minimize(li.Window);
-            return;
-        }
-
-        // Нажатие по другому элементу отменяет ожидающую активацию
-        CancelPendingActivation(unless: li.Window);
-
         // Клик не должен внезапно включать hover-лупу
         ClearHoverCandidate();
 
         _press = PressState.Pressed;
         _pressItem = li.Window;
+        _pressGroup = li.Group;
+        _pressX = x;
+        _pressY = y;
+        PInvoke.SetCapture(_hwnd);
+    }
+
+    /// <summary>
+    /// Right button down on a window: wait to see whether it becomes a drag (reorder within
+    /// its group, or anywhere in the plain list) or stays a click (expand/collapse, on release).
+    /// Headers, the footer and empty space keep their right-click menus.
+    /// </summary>
+    void OnRightPress(int x, int y)
+    {
+        if (_press != PressState.None || IsInFooter(y) || HeaderAt(x, y) is not null || HitTest(x, y) is not { } li)
+            return;
+
+        ClearHoverCandidate();
+        _press = PressState.RightPressed;
+        _pressItem = li.Window;
+        _pressGroup = li.Group;
         _pressX = x;
         _pressY = y;
         PInvoke.SetCapture(_hwnd);
@@ -632,10 +788,11 @@ internal sealed unsafe class PanelWindow
         switch (_press)
         {
             case PressState.Pressed:
+            case PressState.RightPressed:
                 if (Math.Abs(x - _pressX) > _dragThresholdPx || Math.Abs(y - _pressY) > _dragThresholdPx)
                 {
+                    _dragWithRight = _press == PressState.RightPressed;
                     CancelHoverZoom();
-                    CancelPendingActivation();
                     _press = PressState.Dragging;
                     PInvoke.SetCursor(SizeNSCursor);
                     PInvoke.InvalidateRect(_hwnd, null, false); // подсветка таскаемого
@@ -664,6 +821,9 @@ internal sealed unsafe class PanelWindow
                 {
                     HoverZoomMove(over, x, y);
                 }
+                UpdateFooterHover(x, y);
+                SetHoverItem(over?.Window);
+                SetHoverHeader(HeaderAt(x, y)?.Group);
                 UpdateCloseHover(over, x, y);
                 break;
         }
@@ -691,13 +851,13 @@ internal sealed unsafe class PanelWindow
             return;
         }
 
-        if (overPreview)
+        if (overPreview && _host.Settings.HoverMagnifier)
         {
             var item = over!.Value.Window;
             if (_hoverCandidate != item)
             {
                 _hoverCandidate = item;
-                PInvoke.SetTimer(_hwnd, HoverZoomTimerId, HoverZoomDelayMs, null);
+                PInvoke.SetTimer(_hwnd, HoverZoomTimerId, (uint)_host.Settings.HoverMagnifierDelayMs, null);
             }
         }
         else
@@ -784,8 +944,8 @@ internal sealed unsafe class PanelWindow
             return;
         if (HitTest(x, y) is not { } over || over.Window == _pressItem)
             return;
-        // Перетаскивание только внутри своей секции (живые / свёрнутые)
-        if (over.Window.IsMinimized != _pressItem.IsMinimized)
+        // Anywhere within its own group (or the whole plain list) — open and minimized alike
+        if (over.Group != _pressGroup)
             return;
         _tracker.Move(_pressItem, _tracker.IndexOf(over.Window));
     }
@@ -838,8 +998,30 @@ internal sealed unsafe class PanelWindow
         }
     }
 
-    void OnClick(int x, int y, bool ctrl)
+    void OnClick(int x, int y, bool ctrl, bool shift)
     {
+        switch (FooterButtonAt(x, y))
+        {
+            case FooterButton.Privacy:
+                _host.SetScreenShareProtection(!_host.Settings.ScreenShareProtection);
+                return;
+            case FooterButton.Settings:
+                _host.ToggleSettings(this);
+                return;
+        }
+
+        if (HeaderAt(x, y) is { } header)
+        {
+            // Same double-click guard as items: a fast second click mustn't undo the first
+            if (IsRepeatClick(_itemClickTick, _itemClickX, _itemClickY, x, y))
+                return;
+            _itemClickTick = Environment.TickCount;
+            _itemClickX = x;
+            _itemClickY = y;
+            _host.ToggleGroupCollapsed(header.Group);
+            return;
+        }
+
         if (HitTest(x, y) is not { } li)
             return;
 
@@ -864,37 +1046,53 @@ internal sealed unsafe class PanelWindow
             return;
         }
 
-        if (!li.IsStrip)
+        // Acts instantly, like a taskbar button. The second click of a double click
+        // is swallowed — after a restore/minimize the list reorders and it would
+        // otherwise land on a different window.
+        if (IsRepeatClick(_itemClickTick, _itemClickX, _itemClickY, x, y))
+            return;
+        _itemClickTick = Environment.TickCount;
+        _itemClickX = x;
+        _itemClickY = y;
+
+        var item = li.Window;
+        // Shift+click minimizes; a plain click on the focused window minimizes it too
+        if (shift || item.Hwnd == _tracker.ForegroundWindow)
         {
-            // Живой тайл: переключение (или уход вниз z-order, если окно уже
-            // активно) после короткого окна ожидания второго клика. Сам второй
-            // клик (двойной = свернуть) перехватывается в OnPress.
-            _pendingLabelItem = li.Window;
-            PInvoke.SetTimer(_hwnd, ActivateTimerId, ClickDelayMs, null);
+            if (!item.IsMinimized)
+                Minimize(item);
             return;
         }
 
-        // Полоска: мгновенный restore + переключение (Activate сам делает
-        // SW_RESTORE). Второй клик двойного попадёт сюда же и ничего не
-        // изменит — одинарный и двойной эквивалентны.
-        _switch.Activate(li.Window.Hwnd);
+        // Activate restores a minimized window itself (SW_RESTORE)
+        _switch.Activate(item.Hwnd);
     }
 
-    /// <summary>Правая кнопка по любому живому тайлу — сворачивание, сразу.</summary>
+    /// <summary>Right-click on a window: expand it to a live preview or collapse it back to a row.</summary>
     void OnRightClick(int x, int y)
     {
-        // Меню осталось за «ручкой» вверху и пустой частью ленты
+        if (HeaderAt(x, y) is { } header)
+        {
+            ShowGroupMenu(header.Group);
+            return;
+        }
+
+        // Меню осталось за «ручкой» вверху, пустой частью ленты и футером
         if (y < _headerPx || HitTest(x, y) is not { } li)
         {
             ShowContextMenu();
             return;
         }
 
-        if (li.IsStrip)
-            return; // свёрнутое окно сворачивать некуда
-
-        CancelPendingActivation();
-        Minimize(li.Window);
+        CancelHoverZoom();
+        var item = li.Window;
+        // A minimized window shows the last image Windows kept of it; that peek is separate
+        // from the open-window choice, so minimizing never turns rows into previews by itself.
+        if (item.IsMinimized)
+            item.MinimizedExpanded = !item.MinimizedExpanded;
+        else
+            item.Expanded = !item.Expanded;
+        PInvoke.InvalidateRect(_hwnd, null, false);
     }
 
     /// <summary>Системное сворачивание с передачей фокуса следующему по истории окну.</summary>
@@ -906,65 +1104,6 @@ internal sealed unsafe class PanelWindow
         PInvoke.ShowWindow(item.Hwnd, SHOW_WINDOW_CMD.SW_SHOWMINNOACTIVE);
         if (wasForeground)
             _switch.ActivateMostRecentExcept(item.Hwnd);
-    }
-
-    /// <summary>
-    /// Уводит окно под все остальные, не сворачивая его (повторный клик по
-    /// активному тайлу). Единственное живое окно монитора остаётся как есть —
-    /// двигать его в z-order бессмысленно.
-    /// </summary>
-    void SendToBottom(WindowItem item)
-    {
-        if (!PInvoke.IsWindow(item.Hwnd) || !HasOtherLive(item))
-            return;
-
-        PInvoke.SetWindowPos(item.Hwnd, BottomAnchor, 0, 0, 0, 0,
-            SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE |
-            SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
-
-        // Фокус — тому, что теперь оказалось сверху, а не последнему по истории:
-        // иначе повторение жеста чередует два окна вместо обхода всей стопки.
-        if (item.Hwnd != _tracker.ForegroundWindow)
-            return;
-        var next = TopWindowExcept(item);
-        if (next != default)
-            _switch.Activate(next);
-    }
-
-    /// <summary>Верхнее по z-order живое окно этого монитора, кроме указанного.</summary>
-    HWND TopWindowExcept(WindowItem item)
-    {
-        for (var probe = PInvoke.GetTopWindow(default); probe != default;
-             probe = PInvoke.GetWindow(probe, GET_WINDOW_CMD.GW_HWNDNEXT))
-        {
-            if (probe == item.Hwnd)
-                continue;
-            if (_tracker.TryGet(probe, out var candidate) && !candidate.IsMinimized
-                && candidate.Monitor == _display.Handle)
-            {
-                return probe;
-            }
-        }
-        return default;
-    }
-
-    /// <summary>На этом мониторе есть ещё несвёрнутые окна, кроме данного?</summary>
-    bool HasOtherLive(WindowItem item)
-    {
-        foreach (var other in _mine)
-        {
-            if (other != item && !other.IsMinimized)
-                return true;
-        }
-        return false;
-    }
-
-    void CancelPendingActivation(WindowItem? unless = null)
-    {
-        if (_pendingLabelItem is null || _pendingLabelItem == unless)
-            return;
-        PInvoke.KillTimer(_hwnd, ActivateTimerId);
-        _pendingLabelItem = null;
     }
 
     /// <summary>Второй клик того же жеста: в пределах double-click-времени (с запасом) и рядом.</summary>
@@ -1036,6 +1175,7 @@ internal sealed unsafe class PanelWindow
             PInvoke.AppendMenu(menu, left, CmdDockLeft, Strings.DockLeft);
             PInvoke.AppendMenu(menu, right, CmdDockRight, Strings.DockRight);
             PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, null);
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdSettings, Strings.SettingsMenu);
             PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdHide, Strings.HideHere);
             PInvoke.AppendMenu(menu, autostart, CmdAutostart, Strings.Autostart);
             PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, null);
@@ -1062,6 +1202,9 @@ internal sealed unsafe class PanelWindow
                     // Уничтожит эту панель — дальше по стеку к её полям не обращаемся
                     _host.SetEnabled(_display.Device, false);
                     break;
+                case CmdSettings:
+                    _host.OpenSettings(this);
+                    break;
                 case CmdAutostart:
                     Autostart.Toggle();
                     break;
@@ -1076,7 +1219,80 @@ internal sealed unsafe class PanelWindow
         }
     }
 
-    void SetEdge(DockEdge edge)
+    GroupHeaderLayout? HeaderAt(int x, int y) => ElementAt(x, y).Header;
+
+    void SetHoverHeader(GroupSettings? group)
+    {
+        if (group == _hoverHeader)
+            return;
+        _hoverHeader = group;
+        PInvoke.InvalidateRect(_hwnd, null, false);
+    }
+
+    /// <summary>
+    /// Right-click on a group header: move it up/down past the neighbouring group shown on
+    /// this panel, collapse/expand, or edit it in settings.
+    /// </summary>
+    void ShowGroupMenu(GroupSettings group)
+    {
+        GroupSettings? above = null, below = null;
+        for (int i = 0; i < _groups.Count; i++)
+        {
+            if (_groups[i].Group != group)
+                continue;
+            if (i > 0)
+                above = _groups[i - 1].Group;
+            if (i + 1 < _groups.Count)
+                below = _groups[i + 1].Group;
+            break;
+        }
+
+        var menu = PInvoke.CreatePopupMenu();
+        if (menu == default)
+            return;
+        try
+        {
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING | (above is null ? MENU_ITEM_FLAGS.MF_GRAYED : 0),
+                CmdGroupUp, Strings.MoveUp);
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING | (below is null ? MENU_ITEM_FLAGS.MF_GRAYED : 0),
+                CmdGroupDown, Strings.MoveDown);
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdGroupToggle,
+                group.Collapsed ? Strings.ExpandGroup : Strings.CollapseGroup);
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, null);
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdGroupEdit,
+                group.IsUngrouped ? Strings.GroupSettingsMenu : Strings.EditGroup);
+
+            PInvoke.GetCursorPos(out System.Drawing.Point pt);
+            PInvoke.SetForegroundWindow(_hwnd);
+            var cmd = PInvoke.TrackPopupMenu(
+                menu,
+                TRACK_POPUP_MENU_FLAGS.TPM_RETURNCMD | TRACK_POPUP_MENU_FLAGS.TPM_RIGHTBUTTON,
+                pt.X, pt.Y, _hwnd, null);
+            PInvoke.PostMessage(_hwnd, 0 /* WM_NULL */, default, default);
+
+            switch ((uint)cmd.Value)
+            {
+                case CmdGroupUp when above is not null:
+                    _host.MoveGroup(group, above, before: true);
+                    break;
+                case CmdGroupDown when below is not null:
+                    _host.MoveGroup(group, below, before: false);
+                    break;
+                case CmdGroupToggle:
+                    _host.ToggleGroupCollapsed(group);
+                    break;
+                case CmdGroupEdit:
+                    _host.OpenSettings(this, group.IsUngrouped ? null : group);
+                    break;
+            }
+        }
+        finally
+        {
+            PInvoke.DestroyMenu(menu);
+        }
+    }
+
+    internal void SetEdge(DockEdge edge)
     {
         if (_mon.Edge == edge)
             return;

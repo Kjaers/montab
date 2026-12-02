@@ -1,15 +1,35 @@
+using Montab.Config;
 using Montab.Core;
 using Windows.Win32.Foundation;
 
 namespace Montab.UI;
 
-internal readonly struct LayoutItem(WindowItem window, RECT bounds, RECT preview, RECT label, bool isStrip)
+/// <summary>The two buttons sharing the footer: left half and right half.</summary>
+internal enum FooterButton
+{
+    None,
+    Privacy,
+    Settings,
+}
+
+internal readonly struct LayoutItem(WindowItem window, RECT bounds, RECT preview, RECT label, bool isStrip,
+    GroupSettings? group)
 {
     public readonly WindowItem Window = window;
     public readonly RECT Bounds = bounds;
     public readonly RECT Preview = preview;
     public readonly RECT Label = label;
     public readonly bool IsStrip = isStrip;
+    /// <summary>Group the window is shown under (null: plain list) — drag-reorder stays within it.</summary>
+    public readonly GroupSettings? Group = group;
+}
+
+/// <summary>A group's header row: chevron, name, window count. Click collapses, right-click reorders.</summary>
+internal readonly struct GroupHeaderLayout(GroupSettings group, RECT bounds, int count)
+{
+    public readonly GroupSettings Group = group;
+    public readonly RECT Bounds = bounds;
+    public readonly int Count = count;
 }
 
 /// <summary>
@@ -22,25 +42,37 @@ internal sealed class LayoutEngine
     /// <summary>Высота «ручки» сверху панели — за неё панель перетаскивают на другой монитор/край.</summary>
     public const int HeaderLogical = 14;
 
+    /// <summary>Height of the fixed footer at the bottom of the panel with the settings cog.</summary>
+    public const int FooterLogical = 28;
+
     const int StripHeightLogical = 22;
-    const int LabelHeightLogical = 18;
+    // Same as a row: expanding a row into a preview keeps its title exactly where it was,
+    // and the preview grows downward only
+    const int LabelHeightLogical = StripHeightLogical;
     const int GapLogical = 6;
     const int PaddingLogical = 8;
     const int MinPreviewHeightLogical = 48;
     const double MaxPreviewHeightFactor = 1.6; // не выше 1.6 ширины (очень «портретные» окна)
 
+    const int GroupHeaderLogical = 22;
+
     readonly List<LayoutItem> _result = [];
+    readonly List<GroupHeaderLayout> _headers = [];
 
     // Предвычисленные размеры на текущий DPI
     uint _dpi;
-    int _header, _strip, _label, _gap, _padding, _minPreview;
+    int _header, _footer, _strip, _label, _gap, _padding, _minPreview, _groupHeader;
 
     public int TotalHeight { get; private set; }
 
-    public IReadOnlyList<LayoutItem> Compute(IReadOnlyList<WindowItem> items, RECT client, uint dpi, int scrollOffset)
+    /// <summary>Group header rows of the last <see cref="Compute"/>.</summary>
+    public IReadOnlyList<GroupHeaderLayout> Headers => _headers;
+
+    public IReadOnlyList<LayoutItem> Compute(IReadOnlyList<PanelGroup> groups, RECT client, uint dpi, int scrollOffset)
     {
         SetDpi(dpi);
         _result.Clear();
+        _headers.Clear();
 
         int width = client.right - client.left - 2 * _padding;
         if (width <= 0)
@@ -48,10 +80,39 @@ internal sealed class LayoutEngine
 
         int left = client.left + _padding;
         int y = _header + _padding - scrollOffset;
+        bool any = false;
 
-        foreach (var item in items)
+        foreach (var block in groups)
         {
-            bool isStrip = item.IsMinimized;
+            if (block.Group is { } group)
+            {
+                var header = new RECT { left = left, top = y, right = left + width, bottom = y + _groupHeader };
+                _headers.Add(new GroupHeaderLayout(group, header, block.Items.Count));
+                y = header.bottom + _gap;
+                any = true;
+                if (!group.Collapsed)
+                    y = LayoutItems(block, left, width, y);
+                y += _gap; // a little more air between groups
+            }
+            else
+            {
+                y = LayoutItems(block, left, width, y);
+            }
+            any |= block.Items.Count > 0;
+        }
+
+        // The fixed footer (settings cog) covers the bottom of the list: count it as extra
+        // bottom padding so the last item can scroll fully above it.
+        TotalHeight = y + scrollOffset + _padding - (any ? _gap : 0) + _footer;
+        return _result;
+    }
+
+    int LayoutItems(PanelGroup block, int left, int width, int y)
+    {
+        foreach (var item in block.Items)
+        {
+            // A row unless expanded (a minimized window only when right-clicked: its last image)
+            bool isStrip = !item.ShowsPreview;
             RECT bounds, preview = default, label;
 
             if (isStrip)
@@ -71,12 +132,10 @@ internal sealed class LayoutEngine
                 preview = new RECT { left = left, top = y + _label, right = left + width, bottom = bounds.bottom };
             }
 
-            _result.Add(new LayoutItem(item, bounds, preview, label, isStrip));
+            _result.Add(new LayoutItem(item, bounds, preview, label, isStrip, block.Group));
             y = bounds.bottom + _gap;
         }
-
-        TotalHeight = y + scrollOffset + _padding - (items.Count > 0 ? _gap : 0);
-        return _result;
+        return y;
     }
 
     void SetDpi(uint dpi)
@@ -85,7 +144,9 @@ internal sealed class LayoutEngine
             return;
         _dpi = dpi;
         _header = Scale(HeaderLogical, dpi);
+        _footer = Scale(FooterLogical, dpi);
         _strip = Scale(StripHeightLogical, dpi);
+        _groupHeader = Scale(GroupHeaderLogical, dpi);
         _label = Scale(LabelHeightLogical, dpi);
         _gap = Scale(GapLogical, dpi);
         _padding = Scale(PaddingLogical, dpi);
@@ -121,6 +182,18 @@ internal sealed class LayoutEngine
     {
         int size = label.bottom - label.top;
         return new RECT { left = label.right - size, top = label.top, right = label.right, bottom = label.bottom };
+    }
+
+    /// <summary>Footer button under x: screen share protection on the left half, settings on the right.</summary>
+    public static FooterButton FooterButtonAt(RECT client, int x)
+        => x < (client.left + client.right) / 2 ? FooterButton.Privacy : FooterButton.Settings;
+
+    public static RECT FooterButtonRect(RECT client, int footerPx, FooterButton button)
+    {
+        int mid = (client.left + client.right) / 2;
+        return button == FooterButton.Privacy
+            ? new RECT { left = client.left, top = client.bottom - footerPx, right = mid, bottom = client.bottom }
+            : new RECT { left = mid, top = client.bottom - footerPx, right = client.right, bottom = client.bottom };
     }
 
     public static int Scale(int logical, uint dpi) => (int)(logical * dpi / 96.0);

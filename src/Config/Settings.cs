@@ -21,6 +21,55 @@ internal sealed class MonitorSettings
     public bool Enabled { get; set; } = true;
 }
 
+/// <summary>
+/// A group of programs shown together under one collapsible header, e.g. "Text Editors"
+/// = sublime_text + notepad++. Its position in <see cref="Settings.Groups"/> is its priority.
+/// </summary>
+internal sealed class GroupSettings
+{
+    public const int MinMinWindows = 1;
+    public const int MaxMinWindows = 20;
+
+    public string Name { get; set; } = "";
+
+    /// <summary>Program names: exe file name without ".exe", matched case-insensitively.</summary>
+    public List<string> Apps { get; set; } = [];
+
+    /// <summary>How many of its windows must be open on a display before they form a group there.</summary>
+    public int MinWindows { get; set; } = 2;
+
+    public bool Collapsed { get; set; }
+
+    /// <summary>The catch-all for windows that end up in no group. Exactly one exists; it has no apps.</summary>
+    public bool IsUngrouped { get; set; }
+
+    public bool Matches(string exeName)
+    {
+        if (exeName.Length == 0)
+            return false;
+        foreach (var app in Apps)
+        {
+            if (string.Equals(app, exeName, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    public bool Contains(string app) => Matches(NormalizeApp(app));
+
+    /// <summary>"C:\Tools\Notepad++.EXE" or "notepad++.exe" → "Notepad++" (what windows are matched by).</summary>
+    public static string NormalizeApp(string app)
+    {
+        app = app.Trim();
+        int slash = app.LastIndexOfAny(['\\', '/']);
+        if (slash >= 0)
+            app = app[(slash + 1)..];
+        if (app.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            app = app[..^4];
+        return app.Trim();
+    }
+}
+
 internal sealed class Settings
 {
     public const double DefaultWidthPercent = 10;
@@ -35,6 +84,86 @@ internal sealed class Settings
     // файла настроек и служат значениями по умолчанию для новых мониторов.
     public DockEdge Edge { get; set; } = DockEdge.Right;
     public double WidthPercent { get; set; } = DefaultWidthPercent;
+
+    public const double MinUiScale = 0.75;
+    public const double MaxUiScale = 2.0;
+
+    /// <summary>
+    /// New windows start as live previews. Off (the default): every window starts as a
+    /// compact row with icon and title, like a vertical taskbar; right-click expands it.
+    /// </summary>
+    public bool ExpandByDefault { get; set; }
+
+    /// <summary>Size of everything in the panels (rows, text, previews), 0.75–2.0.</summary>
+    public double UiScale { get; set; } = 1.0;
+
+    /// <summary>Hovering over a preview for a moment zooms it ×5.</summary>
+    public bool HoverMagnifier { get; set; } = true;
+
+    public const int MinMagnifierDelayMs = 100;
+    public const int MaxMagnifierDelayMs = 3000;
+
+    /// <summary>How long the pointer must rest on a preview before the magnifier kicks in.</summary>
+    public int HoverMagnifierDelayMs { get; set; } = 700;
+
+    /// <summary>Window titles are blurred unless the pointer is over that row — for screen sharing.</summary>
+    public bool ScreenShareProtection { get; set; }
+
+    /// <summary>Show windows in groups (by program) instead of one flat list.</summary>
+    public bool Grouping { get; set; } = true;
+
+    /// <summary>Groups in priority order (top of the panel first), including the one Ungrouped entry.</summary>
+    public List<GroupSettings> Groups { get; set; } = DefaultGroups();
+
+    public static List<GroupSettings> DefaultGroups() =>
+    [
+        new()
+        {
+            Name = "Terminals",
+            Apps = ["WindowsTerminal", "wt", "cmd", "powershell", "pwsh", "conhost", "OpenConsole",
+                    "wezterm-gui", "alacritty", "mintty", "ConEmu64", "Tabby", "Hyper", "Warp"],
+        },
+        new()
+        {
+            Name = "Code IDEs",
+            Apps = ["Code", "Code - Insiders", "Cursor", "Windsurf", "devenv", "rider64", "idea64",
+                    "pycharm64", "webstorm64", "clion64", "goland64", "Zed"],
+        },
+        new()
+        {
+            Name = "Text Editors",
+            Apps = ["notepad", "notepad++", "sublime_text", "Notepads", "kate"],
+        },
+        new()
+        {
+            Name = "Browsers",
+            Apps = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "Arc"],
+        },
+        new() { Name = "Ungrouped", IsUngrouped = true },
+    ];
+
+    /// <summary>Exactly one Ungrouped entry (appended last if missing) and sane thresholds.</summary>
+    void NormalizeGroups()
+    {
+        bool seen = false;
+        for (int i = 0; i < Groups.Count; i++)
+        {
+            var group = Groups[i];
+            if (group.IsUngrouped)
+            {
+                if (seen)
+                {
+                    Groups.RemoveAt(i--);
+                    continue;
+                }
+                seen = true;
+                group.Apps.Clear();
+            }
+            group.MinWindows = Math.Clamp(group.MinWindows, GroupSettings.MinMinWindows, GroupSettings.MaxMinWindows);
+        }
+        if (!seen)
+            Groups.Add(new GroupSettings { Name = "Ungrouped", IsUngrouped = true });
+    }
 
     /// <summary>Настройки монитора; отсутствующие заводятся на лету по образцу первой панели.</summary>
     public MonitorSettings For(string device)
@@ -85,6 +214,9 @@ internal sealed class Settings
             {
                 var loaded = Parse(text);
                 loaded.WidthPercent = Math.Clamp(loaded.WidthPercent, MinWidthPercent, MaxWidthPercent);
+                loaded.UiScale = Math.Clamp(loaded.UiScale, MinUiScale, MaxUiScale);
+                loaded.HoverMagnifierDelayMs = Math.Clamp(loaded.HoverMagnifierDelayMs, MinMagnifierDelayMs, MaxMagnifierDelayMs);
+                loaded.NormalizeGroups();
                 foreach (var mon in loaded.Monitors)
                     mon.WidthPercent = Math.Clamp(mon.WidthPercent, MinWidthPercent, MaxWidthPercent);
                 return loaded;
@@ -131,6 +263,21 @@ internal sealed class Settings
                     break;
                 case "Edge": settings.Edge = ParseEdge(ref json); break;
                 case "WidthPercent": settings.WidthPercent = json.ReadNumber(); break;
+                case "ExpandByDefault": settings.ExpandByDefault = json.ReadBool(); break;
+                case "UiScale": settings.UiScale = json.ReadNumber(); break;
+                case "HoverMagnifier": settings.HoverMagnifier = json.ReadBool(); break;
+                case "HoverMagnifierDelayMs":
+                    settings.HoverMagnifierDelayMs = (int)Math.Clamp(json.ReadNumber(), MinMagnifierDelayMs, MaxMagnifierDelayMs);
+                    break;
+                case "ScreenShareProtection": settings.ScreenShareProtection = json.ReadBool(); break;
+                case "Grouping": settings.Grouping = json.ReadBool(); break;
+                case "Groups":
+                    settings.Groups = [];
+                    json.Expect('[');
+                    bool firstGroup = true;
+                    while (json.NextElement(']', ref firstGroup))
+                        settings.Groups.Add(ParseGroup(ref json));
+                    break;
                 default: json.SkipValue(); break;
             }
         }
@@ -155,6 +302,35 @@ internal sealed class Settings
             }
         }
         return mon;
+    }
+
+    static GroupSettings ParseGroup(ref JsonReader json)
+    {
+        var group = new GroupSettings();
+        json.Expect('{');
+        bool first = true;
+        while (json.NextElement('}', ref first))
+        {
+            switch (json.ReadPropertyName())
+            {
+                case "Name": group.Name = json.ReadString(); break;
+                case "Apps":
+                    json.Expect('[');
+                    bool firstApp = true;
+                    while (json.NextElement(']', ref firstApp))
+                    {
+                        string app = GroupSettings.NormalizeApp(json.ReadString());
+                        if (app.Length > 0 && !group.Matches(app))
+                            group.Apps.Add(app);
+                    }
+                    break;
+                case "MinWindows": group.MinWindows = (int)Math.Clamp(json.ReadNumber(), 0, 1000); break;
+                case "Collapsed": group.Collapsed = json.ReadBool(); break;
+                case "Ungrouped": group.IsUngrouped = json.ReadBool(); break;
+                default: json.SkipValue(); break;
+            }
+        }
+        return group;
     }
 
     static DockEdge ParseEdge(ref JsonReader json)
@@ -190,6 +366,34 @@ internal sealed class Settings
         sb.Append(Monitors.Count > 0 ? "\r\n  ],\r\n  \"Edge\": \"" : "],\r\n  \"Edge\": \"").Append(EdgeName(Edge));
         sb.Append("\",\r\n  \"WidthPercent\": ");
         JsonWriter.AppendNumber(sb, WidthPercent);
+        sb.Append(",\r\n  \"ExpandByDefault\": ").Append(ExpandByDefault ? "true" : "false");
+        sb.Append(",\r\n  \"UiScale\": ");
+        JsonWriter.AppendNumber(sb, UiScale);
+        sb.Append(",\r\n  \"HoverMagnifier\": ").Append(HoverMagnifier ? "true" : "false");
+        sb.Append(",\r\n  \"HoverMagnifierDelayMs\": ");
+        JsonWriter.AppendNumber(sb, HoverMagnifierDelayMs);
+        sb.Append(",\r\n  \"ScreenShareProtection\": ").Append(ScreenShareProtection ? "true" : "false");
+        sb.Append(",\r\n  \"Grouping\": ").Append(Grouping ? "true" : "false");
+        sb.Append(",\r\n  \"Groups\": [");
+        for (int i = 0; i < Groups.Count; i++)
+        {
+            var group = Groups[i];
+            sb.Append(i == 0 ? "\r\n    {\r\n      \"Name\": " : ",\r\n    {\r\n      \"Name\": ");
+            JsonWriter.AppendString(sb, group.Name);
+            sb.Append(",\r\n      \"Apps\": [");
+            for (int a = 0; a < group.Apps.Count; a++)
+            {
+                if (a > 0)
+                    sb.Append(", ");
+                JsonWriter.AppendString(sb, group.Apps[a]);
+            }
+            sb.Append("],\r\n      \"MinWindows\": ");
+            JsonWriter.AppendNumber(sb, group.MinWindows);
+            sb.Append(",\r\n      \"Collapsed\": ").Append(group.Collapsed ? "true" : "false");
+            sb.Append(",\r\n      \"Ungrouped\": ").Append(group.IsUngrouped ? "true" : "false");
+            sb.Append("\r\n    }");
+        }
+        sb.Append(Groups.Count > 0 ? "\r\n  ]" : "]");
         sb.Append("\r\n}");
         return sb.ToString();
     }

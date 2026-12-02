@@ -24,11 +24,21 @@ private memory with a panel on every monitor, ~0% CPU when idle.
 - A panel on every monitor, listing only that monitor's windows (drag a window
   to the next screen and its tile follows). Any panel can be turned off from
   the tray.
-- Live previews, aspect ratio preserved.
-- Two-section list: live previews on top (new windows go to the very top),
-  minimized windows below as compact strips with an icon and title.
-  A window that gets minimized becomes the first strip; a restored one
-  becomes the last live tile.
+- A vertical taskbar: every window is a compact row (icon + title) by default;
+  right-click any row to expand it into a live preview (aspect ratio preserved).
+  Minimized windows can be peeked at too — they show how they last looked.
+- Rows stay where you put them: minimizing or restoring doesn't move them,
+  and right-drag reorders them.
+- Groups: windows of similar programs are gathered under collapsible headers
+  (Terminals, Code IDEs, Text Editors, Browsers by default). Groups are fully
+  editable — name, which programs belong (e.g. `sublime_text` + `notepad++`),
+  how many windows it takes to form the group — and reorderable from the
+  header's right-click menu. Everything else goes to Ungrouped.
+- Screen share protection: one click on the eye button blurs every window
+  title except the row under the pointer.
+- Settings panel (cog at the bottom of each panel): dock side, width, UI scale,
+  previews, magnifier and its delay, screen share protection, autostart,
+  groups. Changes apply live and are saved.
 - The active window is highlighted with an accent frame, its preview dimmed.
 - After minimizing, focus goes to the most recently used open window
   (minimized ones are skipped).
@@ -36,31 +46,35 @@ private memory with a panel on every monitor, ~0% CPU when idle.
 - Popup notifications (toasts, banners, OSD) never get a tab.
 - Tray icon: left click hides and restores every panel at once (the icon dims,
   per-monitor settings are kept), right click opens the monitor menu.
-- Settings are stored per monitor (edge, width, whether the panel is shown)
-  in `%APPDATA%\montab\settings.json`.
+- Panels stop at the taskbar instead of running underneath it.
+- Settings are stored in `%APPDATA%\montab\settings.json` (per monitor: edge,
+  width, whether the panel is shown; plus the global settings and groups).
 
 ## Controls
 
 | Action | Result |
 |---|---|
-| Click an inactive window's preview | Switch to the window (~150 ms delay — to distinguish from a double click) |
-| Click the active window's preview | Send it below all the others without minimizing; the window underneath becomes active (a monitor's only window is left alone) |
-| Click a strip | Instant restore + switch (double click does the same) |
-| Double-click a live preview (anywhere) | Minimize the window (real system minimize) into a strip |
-| Click ✕ in the title bar | Close the application |
+| Click a window (row or preview) | Focus it; if it already has focus, minimize it. A minimized window is restored and focused |
+| Shift + click a window | Minimize it |
+| Right click a window | Expand it into a live preview / collapse it back to a row. On a minimized window: show how it last looked |
+| Right-drag a window | Reorder (within its group, or anywhere when grouping is off) |
+| Drag a window (left button) | Reorder as well |
+| Click a group header | Collapse / expand the group |
+| Right click a group header | Menu: move the group up/down, collapse/expand, edit the group |
+| Click ✕ in a title | Close that window |
+| Eye button (bottom left) | Screen share protection: blur all titles except the hovered row |
+| Cog button (bottom right) | Settings panel (Esc, ✕ or a click elsewhere closes it) |
 | Mouse wheel | Scroll the list |
 | Drag the overlay scrollbar | Trackpad-friendly scrolling; the wide translucent bar appears at the outer edge on hover when the list overflows. ✕ buttons stay clickable through it |
-| Hover over a preview (~0.7 s) | Temporary ×5 magnifier; mouse movement pans; leaving the preview restores |
+| Hover over a preview (0.7 s by default, adjustable) | Temporary ×5 magnifier; mouse movement pans; leaving the preview restores |
 | Ctrl + wheel over a preview | Persistent zoom ×1–5 |
 | Ctrl + mouse move | Pan the zoomed preview |
 | Ctrl + click | Reset zoom/pan |
-| Drag a preview | Reorder (within its own section; the dragged item is highlighted) |
 | Drag the top handle or empty area | Switch edge on its own monitor; dropping it on a monitor without a panel moves it there |
 | Drag the inner edge | Panel width (3–50% of monitor width) |
-| Right click a preview | Minimize the window |
-| Right click the top handle or empty area | Menu: dock edge, hide the panel on this display, autostart, exit |
+| Right click the top handle or empty area | Menu: dock edge, settings, hide the panel on this display, autostart, exit |
 | Left click the tray icon | Hide/restore the panels on every monitor (the icon dims; settings are kept) |
-| Right click the tray icon | Menu: per monitor — "enabled" and "dock left/right"; autostart, exit |
+| Right click the tray icon | Menu: per monitor — "enabled" and "dock left/right"; settings, autostart, exit. A panel hidden with "hide on this display" comes back via "enabled" here |
 
 ## Browser preview freezes?
 

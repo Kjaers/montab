@@ -27,6 +27,17 @@ internal sealed unsafe class WindowTracker : IDisposable
     public IReadOnlyList<WindowItem> Items => _items;
     public HWND ForegroundWindow { get; private set; }
 
+    /// <summary>Whether newly seen windows start expanded (live preview) or as rows.</summary>
+    public bool ExpandByDefault { get; set; }
+
+    /// <summary>Expand or collapse every tracked window at once.</summary>
+    public void SetAllExpanded(bool expanded)
+    {
+        foreach (var item in _items)
+            item.Expanded = expanded;
+        Changed?.Invoke();
+    }
+
     /// <summary>Что-то в списке/состоянии изменилось — нужен relayout+repaint.</summary>
     public event Action? Changed;
 
@@ -211,17 +222,6 @@ internal sealed unsafe class WindowTracker : IDisposable
         return _items.Count;
     }
 
-    /// <summary>
-    /// После смены состояния элемент встаёт на границу секций: свернувшийся —
-    /// первым среди полосок, развернувшийся — последним среди активных.
-    /// </summary>
-    void Reposition(WindowItem item)
-    {
-        if (!_items.Remove(item))
-            return;
-        _items.Insert(StripBoundary(), item);
-    }
-
     public bool TryGet(HWND hwnd, out WindowItem item) => _byHwnd.TryGetValue(hwnd, out item!);
 
     void Remove(HWND hwnd)
@@ -239,12 +239,13 @@ internal sealed unsafe class WindowTracker : IDisposable
         if (_byHwnd.TryGetValue(hwnd, out var item) && item.IsMinimized != minimized)
         {
             item.IsMinimized = minimized;
+            item.MinimizedExpanded = false; // a peek at a minimized window lasts until it changes state
             if (!minimized)
             {
                 UpdateAspect(item); // к MINIMIZEEND окно уже в финальной геометрии
                 UpdateMonitor(item);
             }
-            Reposition(item);
+            // The row keeps its place: an order arranged by dragging survives minimize/restore
             Changed?.Invoke();
         }
     }
@@ -259,16 +260,18 @@ internal sealed unsafe class WindowTracker : IDisposable
             Changed?.Invoke();
     }
 
-    static WindowItem CreateItem(HWND hwnd)
+    WindowItem CreateItem(HWND hwnd)
     {
         var icon = IconLoader.GetWindowIcon(hwnd, out bool owned);
         var item = new WindowItem
         {
             Hwnd = hwnd,
             Title = GetWindowText(hwnd),
+            ExeName = Montab.Config.GroupSettings.NormalizeApp(IconLoader.GetProcessImagePath(hwnd)),
             Icon = icon,
             OwnsIcon = owned,
             IsMinimized = PInvoke.IsIconic(hwnd),
+            Expanded = ExpandByDefault,
         };
         UpdateAspect(item);
         UpdateMonitor(item);

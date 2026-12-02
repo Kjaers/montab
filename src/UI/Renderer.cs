@@ -1,3 +1,5 @@
+using Montab.App;
+using Montab.Config;
 using Montab.Core;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -22,6 +24,7 @@ internal sealed unsafe class Renderer : IDisposable
     static readonly COLORREF TextColor = new(0x00E0E0E0);
     static readonly COLORREF TextDimColor = new(0x00909090);
     static readonly COLORREF White = new(0x00FFFFFF);
+    static readonly COLORREF AccentText = new(0x00FFC24C); // #4CC2FF — accent readable on dark
 
     readonly HBRUSH _bgBrush = PInvoke.CreateSolidBrush(Background);
     readonly HBRUSH _stripBrush = PInvoke.CreateSolidBrush(StripFill);
@@ -35,16 +38,25 @@ internal sealed unsafe class Renderer : IDisposable
     // Кеш на текущий DPI
     uint _dpi;
     HFONT _font;
-    int _iconSize, _pad, _gripDot, _gripGap, _header, _thinBorder, _thickBorder;
+    HFONT _iconFont;
+    HFONT _groupFont;   // group header name: semibold
+    HFONT _chevronFont; // group header chevron: small MDL2 glyph
+    int _iconSize, _pad, _gripDot, _gripGap, _header, _footer, _thinBorder, _thickBorder;
 
-    // Кеш backbuffer'а на текущий размер клиентской области
+    // Кеш backbuffer'а на текущий размер клиентской области. A 32bpp top-down DIB
+    // section rather than a device bitmap: the privacy blur needs direct pixel access.
     HDC _memDc;
     HBITMAP _memBmp;
     HGDIOBJ _memOldBmp;
+    uint* _bits;
     int _bufWidth, _bufHeight;
+    int _blurRadius;
+    uint[] _blurScratch = [];
 
     public void Paint(HWND hwnd, IReadOnlyList<LayoutItem> layout, HWND activeWindow, uint dpi,
-        WindowItem? hoverClose = null, WindowItem? dragged = null)
+        WindowItem? hoverClose = null, WindowItem? dragged = null,
+        FooterButton footerHover = FooterButton.None, bool protect = false, WindowItem? revealed = null,
+        IReadOnlyList<GroupHeaderLayout>? headers = null, GroupSettings? hoverHeader = null)
     {
         SetDpi(dpi);
 
@@ -61,7 +73,15 @@ internal sealed unsafe class Renderer : IDisposable
             PInvoke.SelectObject(_memDc, (HGDIOBJ)_font.Value);
 
             PInvoke.FillRect(_memDc, in client, _bgBrush);
-            DrawHeaderGrip(client);
+
+            if (headers is not null)
+            {
+                foreach (var groupHeader in headers)
+                {
+                    if (groupHeader.Bounds.bottom >= client.top && groupHeader.Bounds.top <= client.bottom)
+                        DrawGroupHeader(groupHeader, groupHeader.Group == hoverHeader);
+                }
+            }
 
             foreach (var li in layout)
             {
@@ -70,12 +90,22 @@ internal sealed unsafe class Renderer : IDisposable
 
                 bool isActive = li.Window.Hwnd == activeWindow;
                 bool isDragged = li.Window == dragged;
-                if (!li.IsStrip)
+                // Screen share protection: every title blurred except the row under the pointer
+                DrawLabel(li, isActive, li.Window == hoverClose, isDragged, blurTitle: protect && li.Window != revealed);
+                // After the label: the frame's top edge sits on the label's top pixels (see DrawOutline).
+                // Live tiles always get a frame; a strip only when it is the active
+                // window (compact mode), so the taskbar shows which one has focus.
+                if (!li.IsStrip || isActive)
                     DrawOutline(li.Bounds, isActive ? _accentBrush : _frameBrush, isActive ? _thickBorder : _thinBorder);
                 if (isDragged)
                     DrawOutline(li.Bounds, _dragFrameBrush, _thickBorder);
-                DrawLabel(li, isActive, li.Window == hoverClose, isDragged);
             }
+
+            // Header and footer stay fixed; drawn last so scrolled items slide beneath them
+            var header = new RECT { left = client.left, top = client.top, right = client.right, bottom = client.top + _header };
+            PInvoke.FillRect(_memDc, in header, _bgBrush);
+            DrawHeaderGrip(client);
+            DrawFooter(client, footerHover, protect);
 
             PInvoke.BitBlt(hdc, 0, 0, width, height, _memDc, 0, 0, ROP_CODE.SRCCOPY);
         }
@@ -99,16 +129,164 @@ internal sealed unsafe class Renderer : IDisposable
         }
     }
 
+    /// <summary>Group header: chevron (collapsed ›, expanded ⌄), name, window count; underlined.</summary>
+    void DrawGroupHeader(GroupHeaderLayout header, bool hover)
+    {
+        var r = header.Bounds;
+        if (hover)
+            PInvoke.FillRect(_memDc, in r, _stripBrush);
+        var line = r with { top = r.bottom - _thinBorder };
+        PInvoke.FillRect(_memDc, in line, _frameBrush);
+
+        int square = r.bottom - r.top;
+        var chevron = r with { right = r.left + square };
+        PInvoke.SelectObject(_memDc, (HGDIOBJ)_chevronFont.Value);
+        PInvoke.SetTextColor(_memDc, hover ? TextColor : TextDimColor);
+        // Segoe MDL2 Assets: E76C = ChevronRight, E70D = ChevronDown
+        fixed (char* g = header.Group.Collapsed ? "" : "")
+        {
+            PInvoke.DrawText(_memDc, g, 1, &chevron,
+                DRAW_TEXT_FORMAT.DT_SINGLELINE | DRAW_TEXT_FORMAT.DT_VCENTER |
+                DRAW_TEXT_FORMAT.DT_CENTER | DRAW_TEXT_FORMAT.DT_NOPREFIX);
+        }
+
+        PInvoke.SelectObject(_memDc, (HGDIOBJ)_font.Value);
+        string count = header.Count.ToString();
+        var countRect = r with { left = r.right - 3 * square, right = r.right - _pad };
+        fixed (char* c = count)
+        {
+            PInvoke.DrawText(_memDc, c, count.Length, &countRect,
+                DRAW_TEXT_FORMAT.DT_SINGLELINE | DRAW_TEXT_FORMAT.DT_VCENTER |
+                DRAW_TEXT_FORMAT.DT_RIGHT | DRAW_TEXT_FORMAT.DT_NOPREFIX);
+        }
+
+        PInvoke.SelectObject(_memDc, (HGDIOBJ)_groupFont.Value);
+        PInvoke.SetTextColor(_memDc, TextColor);
+        string name = Strings.GroupName(header.Group);
+        var nameRect = r with { left = chevron.right, right = countRect.left };
+        fixed (char* n = name)
+        {
+            PInvoke.DrawText(_memDc, n, name.Length, &nameRect,
+                DRAW_TEXT_FORMAT.DT_SINGLELINE | DRAW_TEXT_FORMAT.DT_VCENTER |
+                DRAW_TEXT_FORMAT.DT_END_ELLIPSIS | DRAW_TEXT_FORMAT.DT_NOPREFIX);
+        }
+        PInvoke.SelectObject(_memDc, (HGDIOBJ)_font.Value);
+    }
+
     /// <summary>
-    /// Цельная рамка вокруг блока «заголовок + превью». Рисуется наружу от
-    /// bounds: внутри рисовать нельзя — DWM компонует превью поверх нашего GDI.
+    /// Footer bar, split in two buttons: screen share protection (eye) on the left half,
+    /// settings (cog) on the right. The eye turns accent-coloured while protection is on.
+    /// </summary>
+    void DrawFooter(RECT client, FooterButton hover, bool protect)
+    {
+        var bar = new RECT { left = client.left, top = client.bottom - _footer, right = client.right, bottom = client.bottom };
+        PInvoke.FillRect(_memDc, in bar, _bgBrush);
+
+        PInvoke.SelectObject(_memDc, (HGDIOBJ)_iconFont.Value);
+        // Segoe MDL2 Assets: E890 = View (eye), ED1A = Hide (crossed-out eye), E713 = Settings
+        DrawFooterButton(LayoutEngine.FooterButtonRect(client, _footer, FooterButton.Privacy),
+            protect ? "" : "", hover == FooterButton.Privacy, protect);
+        DrawFooterButton(LayoutEngine.FooterButtonRect(client, _footer, FooterButton.Settings),
+            "", hover == FooterButton.Settings, active: false);
+        PInvoke.SelectObject(_memDc, (HGDIOBJ)_font.Value);
+
+        var line = bar with { bottom = bar.top + _thinBorder };
+        PInvoke.FillRect(_memDc, in line, _frameBrush);
+    }
+
+    void DrawFooterButton(RECT r, string glyph, bool hover, bool active)
+    {
+        if (hover)
+            PInvoke.FillRect(_memDc, in r, _stripActiveBrush);
+        PInvoke.SetTextColor(_memDc, active ? AccentText : hover ? TextColor : TextDimColor);
+        fixed (char* g = glyph)
+        {
+            PInvoke.DrawText(_memDc, g, glyph.Length, &r,
+                DRAW_TEXT_FORMAT.DT_SINGLELINE | DRAW_TEXT_FORMAT.DT_VCENTER |
+                DRAW_TEXT_FORMAT.DT_CENTER | DRAW_TEXT_FORMAT.DT_NOPREFIX);
+        }
+    }
+
+    /// <summary>
+    /// Box blur, three passes (close to a gaussian), of one rectangle of the backbuffer,
+    /// in place. Applied to a title right after it is drawn, so it reads as a smudge.
+    /// </summary>
+    void Blur(RECT r)
+    {
+        int x0 = Math.Max(0, r.left), y0 = Math.Max(0, r.top);
+        int x1 = Math.Min(_bufWidth, r.right), y1 = Math.Min(_bufHeight, r.bottom);
+        int w = x1 - x0, h = y1 - y0;
+        if (w <= 0 || h <= 0 || _bits is null)
+            return;
+
+        PInvoke.GdiFlush(); // GDI may still be batching the text we're about to read
+        int n = w * h;
+        if (_blurScratch.Length < 2 * n)
+            _blurScratch = new uint[2 * n];
+
+        fixed (uint* scratch = _blurScratch)
+        {
+            uint* a = scratch, b = scratch + n;
+            for (int y = 0; y < h; y++)
+                new ReadOnlySpan<uint>(_bits + (long)(y0 + y) * _bufWidth + x0, w).CopyTo(new Span<uint>(a + y * w, w));
+
+            for (int pass = 0; pass < 3; pass++)
+            {
+                BoxBlur(a, b, w, h, _blurRadius, horizontal: true);
+                BoxBlur(b, a, w, h, _blurRadius, horizontal: false);
+            }
+
+            for (int y = 0; y < h; y++)
+                new ReadOnlySpan<uint>(a + y * w, w).CopyTo(new Span<uint>(_bits + (long)(y0 + y) * _bufWidth + x0, w));
+        }
+    }
+
+    /// <summary>One sliding-window box blur pass along rows or columns; edges are clamped.</summary>
+    static void BoxBlur(uint* src, uint* dst, int w, int h, int radius, bool horizontal)
+    {
+        int lines = horizontal ? h : w;
+        int length = horizontal ? w : h;
+        int step = horizontal ? 1 : w;
+        int window = 2 * radius + 1;
+
+        for (int line = 0; line < lines; line++)
+        {
+            uint* s = src + (horizontal ? line * w : line);
+            uint* d = dst + (horizontal ? line * w : line);
+
+            int sr = 0, sg = 0, sb = 0;
+            for (int i = -radius; i <= radius; i++)
+            {
+                uint p = s[Math.Clamp(i, 0, length - 1) * step];
+                sr += (int)((p >> 16) & 0xFF);
+                sg += (int)((p >> 8) & 0xFF);
+                sb += (int)(p & 0xFF);
+            }
+
+            for (int i = 0; i < length; i++)
+            {
+                d[i * step] = (uint)((sr / window) << 16 | (sg / window) << 8 | (sb / window));
+                uint leaving = s[Math.Clamp(i - radius, 0, length - 1) * step];
+                uint entering = s[Math.Clamp(i + radius + 1, 0, length - 1) * step];
+                sr += (int)((entering >> 16) & 0xFF) - (int)((leaving >> 16) & 0xFF);
+                sg += (int)((entering >> 8) & 0xFF) - (int)((leaving >> 8) & 0xFF);
+                sb += (int)(entering & 0xFF) - (int)(leaving & 0xFF);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Цельная рамка вокруг блока «заголовок + превью». Sides and bottom are drawn outward
+    /// from bounds — inside, DWM composites the preview over our GDI. The top edge is drawn
+    /// inward, over the label (plain GDI), so a row's top never moves when it expands into
+    /// a preview or becomes active: everything grows downward and sideways only.
     /// </summary>
     void DrawOutline(RECT bounds, HBRUSH brush, int border)
     {
         var frame = new RECT
         {
             left = bounds.left - border,
-            top = bounds.top - border,
+            top = bounds.top,
             right = bounds.right + border,
             bottom = bounds.bottom + border,
         };
@@ -119,7 +297,7 @@ internal sealed unsafe class Renderer : IDisposable
         }
     }
 
-    void DrawLabel(LayoutItem li, bool isActive, bool closeHover, bool isDragged)
+    void DrawLabel(LayoutItem li, bool isActive, bool closeHover, bool isDragged, bool blurTitle)
     {
         RECT r = li.Label;
         PInvoke.FillRect(_memDc, in r, isDragged ? _dragFillBrush : isActive ? _stripActiveBrush : _stripBrush);
@@ -131,7 +309,8 @@ internal sealed unsafe class Renderer : IDisposable
 
         var close = LayoutEngine.CloseRect(r);
 
-        PInvoke.SetTextColor(_memDc, li.IsStrip ? TextDimColor : TextColor);
+        // Dim text marks minimized windows (in compact mode open windows are strips too)
+        PInvoke.SetTextColor(_memDc, li.Window.IsMinimized ? TextDimColor : TextColor);
         var textRect = new RECT
         {
             left = iconX + _iconSize + _pad,
@@ -146,6 +325,8 @@ internal sealed unsafe class Renderer : IDisposable
                 DRAW_TEXT_FORMAT.DT_SINGLELINE | DRAW_TEXT_FORMAT.DT_VCENTER |
                 DRAW_TEXT_FORMAT.DT_END_ELLIPSIS | DRAW_TEXT_FORMAT.DT_NOPREFIX);
         }
+        if (blurTitle)
+            Blur(textRect);
 
         // Крестик закрытия приложения
         if (closeHover)
@@ -170,6 +351,8 @@ internal sealed unsafe class Renderer : IDisposable
         _gripDot = Math.Max(2, LayoutEngine.Scale(2, dpi));
         _gripGap = LayoutEngine.Scale(6, dpi);
         _header = LayoutEngine.Scale(LayoutEngine.HeaderLogical, dpi);
+        _footer = LayoutEngine.Scale(LayoutEngine.FooterLogical, dpi);
+        _blurRadius = Math.Max(2, LayoutEngine.Scale(3, dpi));
         _thinBorder = LayoutEngine.Scale(1, dpi);
         _thickBorder = LayoutEngine.Scale(2, dpi);
 
@@ -183,6 +366,39 @@ internal sealed unsafe class Renderer : IDisposable
             FONT_CLIP_PRECISION.CLIP_DEFAULT_PRECIS,
             FONT_QUALITY.CLEARTYPE_QUALITY,
             0, "Segoe UI");
+
+        if (_iconFont != default)
+            PInvoke.DeleteObject((HGDIOBJ)_iconFont.Value);
+        _iconFont = PInvoke.CreateFont(
+            -LayoutEngine.Scale(14, dpi), 0, 0, 0,
+            400 /* FW_NORMAL */, 0, 0, 0,
+            FONT_CHARSET.DEFAULT_CHARSET,
+            FONT_OUTPUT_PRECISION.OUT_DEFAULT_PRECIS,
+            FONT_CLIP_PRECISION.CLIP_DEFAULT_PRECIS,
+            FONT_QUALITY.CLEARTYPE_QUALITY,
+            0, "Segoe MDL2 Assets");
+
+        if (_groupFont != default)
+            PInvoke.DeleteObject((HGDIOBJ)_groupFont.Value);
+        _groupFont = PInvoke.CreateFont(
+            -LayoutEngine.Scale(10, dpi), 0, 0, 0,
+            600 /* FW_SEMIBOLD */, 0, 0, 0,
+            FONT_CHARSET.DEFAULT_CHARSET,
+            FONT_OUTPUT_PRECISION.OUT_DEFAULT_PRECIS,
+            FONT_CLIP_PRECISION.CLIP_DEFAULT_PRECIS,
+            FONT_QUALITY.CLEARTYPE_QUALITY,
+            0, "Segoe UI");
+
+        if (_chevronFont != default)
+            PInvoke.DeleteObject((HGDIOBJ)_chevronFont.Value);
+        _chevronFont = PInvoke.CreateFont(
+            -LayoutEngine.Scale(9, dpi), 0, 0, 0,
+            400 /* FW_NORMAL */, 0, 0, 0,
+            FONT_CHARSET.DEFAULT_CHARSET,
+            FONT_OUTPUT_PRECISION.OUT_DEFAULT_PRECIS,
+            FONT_CLIP_PRECISION.CLIP_DEFAULT_PRECIS,
+            FONT_QUALITY.CLEARTYPE_QUALITY,
+            0, "Segoe MDL2 Assets");
     }
 
     void EnsureBackbuffer(HDC hdc, int width, int height)
@@ -191,8 +407,22 @@ internal sealed unsafe class Renderer : IDisposable
             return;
 
         DisposeBackbuffer();
+        var bmi = new BITMAPINFO
+        {
+            bmiHeader = new BITMAPINFOHEADER
+            {
+                biSize = (uint)sizeof(BITMAPINFOHEADER),
+                biWidth = width,
+                biHeight = -height, // top-down
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0, // BI_RGB
+            },
+        };
+        void* bits;
         _memDc = PInvoke.CreateCompatibleDC(hdc);
-        _memBmp = PInvoke.CreateCompatibleBitmap(hdc, width, height);
+        _memBmp = PInvoke.CreateDIBSection(hdc, &bmi, DIB_USAGE.DIB_RGB_COLORS, &bits, default, 0);
+        _bits = (uint*)bits;
         _memOldBmp = PInvoke.SelectObject(_memDc, (HGDIOBJ)_memBmp.Value);
         PInvoke.SetBkMode(_memDc, BACKGROUND_MODE.TRANSPARENT);
         _bufWidth = width;
@@ -207,6 +437,7 @@ internal sealed unsafe class Renderer : IDisposable
         PInvoke.DeleteObject((HGDIOBJ)_memBmp.Value);
         PInvoke.DeleteDC(_memDc);
         _memDc = default;
+        _bits = null;
     }
 
     public void Dispose()
@@ -222,5 +453,11 @@ internal sealed unsafe class Renderer : IDisposable
         PInvoke.DeleteObject((HGDIOBJ)_dragFrameBrush.Value);
         if (_font != default)
             PInvoke.DeleteObject((HGDIOBJ)_font.Value);
+        if (_iconFont != default)
+            PInvoke.DeleteObject((HGDIOBJ)_iconFont.Value);
+        if (_groupFont != default)
+            PInvoke.DeleteObject((HGDIOBJ)_groupFont.Value);
+        if (_chevronFont != default)
+            PInvoke.DeleteObject((HGDIOBJ)_chevronFont.Value);
     }
 }
