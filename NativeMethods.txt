@@ -242,3 +242,6 @@ WM_SETFONT
 
 // minimized previews: size of the image DWM kept
 DwmQueryThumbnailSourceSize
+
+// portable mode: leave portable mode by removing the file next to the exe
+DeleteFileW

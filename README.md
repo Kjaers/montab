@@ -76,6 +76,20 @@ private memory with a panel on every monitor, ~0% CPU when idle.
 | Left click the tray icon | Hide/restore the panels on every monitor (the icon dims; settings are kept) |
 | Right click the tray icon | Menu: per monitor — "enabled" and "dock left/right"; settings, autostart, exit. A panel hidden with "hide on this display" comes back via "enabled" here |
 
+## Portable mode
+
+montab is a single exe, so it runs from anywhere — a USB stick, a synced
+folder, a network share. Settings normally live in `%APPDATA%\montab` on each
+PC; to carry them along, turn on **Portable mode** in the settings panel.
+That writes `montab.settings.json` next to `montab.exe`, and from then on
+montab reads and saves its settings there. Copy the two files together and the
+whole setup (groups, scale, panels…) comes with them.
+
+Whenever `montab.settings.json` sits next to the exe at startup, montab is in
+portable mode. Turning it off moves the settings back to `%APPDATA%\montab`
+and removes that file. The exe's folder must be writable (not Program Files).
+"Start with Windows" is per PC: it records where the exe was when you enabled it.
+
 ## Browser preview freezes?
 
 Chromium browsers (Chrome, Brave, Edge) track native window occlusion: once

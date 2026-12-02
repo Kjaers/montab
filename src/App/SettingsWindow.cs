@@ -117,9 +117,11 @@ internal sealed unsafe class SettingsWindow
         public double FractionOf(double value) => Math.Clamp((value - Min) / (Max - Min), 0, 1);
     }
 
-    sealed class HintRow(string text) : Row
+    /// <summary>Wrapped explanatory text; may change (status lines) and may be an error (red).</summary>
+    sealed class HintRow(Func<string> text, Func<bool>? isError = null) : Row
     {
-        public readonly string Text = text;
+        public readonly Func<string> Text = text;
+        public readonly Func<bool>? IsError = isError;
     }
 
     /// <summary>Clickable row: navigation (› chevron), an action, or a destructive action (red).</summary>
@@ -185,6 +187,8 @@ internal sealed unsafe class SettingsWindow
     bool _closeHover;
     Row? _hoverRow;
     SliderRow? _dragging;
+    /// <summary>The last portable-mode switch couldn't write its file — the status line says so.</summary>
+    bool _portableFailed;
     // Where the flyout opened: x and the bottom edge stay fixed until it closes
     int _x, _bottom, _width;
 
@@ -344,6 +348,11 @@ internal sealed unsafe class SettingsWindow
         _rows.Add(new ToggleRow(Strings.ScreenShareProtection, () => settings.ScreenShareProtection,
             _host.SetScreenShareProtection));
         _rows.Add(new ToggleRow(Strings.Autostart, Autostart.IsEnabled, _ => Autostart.Toggle()));
+        _rows.Add(new ToggleRow(Strings.PortableMode, () => Settings.IsPortable,
+            on => _portableFailed = !_host.SetPortable(on)));
+        _rows.Add(new HintRow(
+            () => _portableFailed ? Strings.PortableFailed : Settings.IsPortable ? Strings.PortableOn : Strings.PortableOff,
+            () => _portableFailed));
 
         _rows.Add(new SectionRow(Strings.GroupsSection));
         _rows.Add(new ToggleRow(Strings.GroupSimilar, () => settings.Grouping, _host.SetGrouping));
@@ -357,7 +366,7 @@ internal sealed unsafe class SettingsWindow
         }
         _rows.Add(new LinkRow(() => Strings.AddGroup, null, () => ShowPage(_host.AddGroup(), focusName: true)));
 
-        _rows.Add(new HintRow(Strings.SettingsHint));
+        _rows.Add(new HintRow(() => Strings.SettingsHint));
     }
 
     void BuildGroupRows(GroupSettings group)
@@ -389,7 +398,7 @@ internal sealed unsafe class SettingsWindow
             ShowPage(null);
         }, danger: true));
 
-        _rows.Add(new HintRow(Strings.GroupHint));
+        _rows.Add(new HintRow(() => Strings.GroupHint));
     }
 
     void AddProgram(GroupSettings group, string text)
@@ -540,7 +549,7 @@ internal sealed unsafe class SettingsWindow
             {
                 SectionRow => S(SectionLogical),
                 SliderRow => S(SliderRowLogical),
-                HintRow hint => MeasureText(hint.Text, width - 2 * pad, wrap: true).Height + S(20),
+                HintRow hint => MeasureText(hint.Text(), width - 2 * pad, wrap: true).Height + S(20),
                 ChipsRow chips => LayoutChips(chips, pad, width - pad, y),
                 _ => S(RowLogical),
             };
@@ -1176,7 +1185,8 @@ internal sealed unsafe class SettingsWindow
                 break;
 
             case HintRow hint:
-                Text(dc, hint.Text, b with { top = b.top + S(8) }, _smallFont, TextDim, DRAW_TEXT_FORMAT.DT_WORDBREAK);
+                Text(dc, hint.Text(), b with { top = b.top + S(8) }, _smallFont,
+                    hint.IsError?.Invoke() == true ? DangerText : TextDim, DRAW_TEXT_FORMAT.DT_WORDBREAK);
                 break;
         }
     }

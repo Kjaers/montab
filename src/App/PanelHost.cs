@@ -212,6 +212,9 @@ internal sealed unsafe class PanelHost
         _settings.Save();
     }
 
+    /// <summary>Portable mode on/off; false if the new location couldn't be written.</summary>
+    public bool SetPortable(bool portable) => _settings.SetPortable(portable);
+
     /// <summary>Live while the slider moves (read when the next hover starts); saved on release.</summary>
     public void SetMagnifierDelay(int milliseconds)
         => _settings.HoverMagnifierDelayMs = Math.Clamp(milliseconds, Settings.MinMagnifierDelayMs, Settings.MaxMagnifierDelayMs);

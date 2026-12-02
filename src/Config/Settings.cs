@@ -204,10 +204,35 @@ internal sealed class Settings
         }
     }
 
+    /// <summary>Portable-mode settings file: sits next to montab.exe and travels with it.</summary>
+    const string PortableFileName = "montab.settings.json";
+
+    /// <summary>
+    /// Portable mode: settings are read from and saved to <c>montab.settings.json</c> next to
+    /// montab.exe instead of %APPDATA%\montab. Decided at startup by whether that file exists,
+    /// so copying the exe together with it carries the whole setup to another PC.
+    /// </summary>
+    public static bool IsPortable { get; private set; }
+
+    /// <summary>Full path of the portable settings file; null if the exe path is unknown.</summary>
+    static string? PortablePath
+    {
+        get
+        {
+            string? exe = Environment.ProcessPath;
+            int slash = exe?.LastIndexOf('\\') ?? -1;
+            return slash < 0 ? null : exe![..(slash + 1)] + PortableFileName;
+        }
+    }
+
     public static Settings Load()
     {
-        string? dir = Dir;
-        var text = dir is null ? null : TextFile.Read(dir + FileName);
+        // A portable file next to the exe wins over %APPDATA%
+        char[]? text = PortablePath is { } portable ? TextFile.Read(portable) : null;
+        IsPortable = text is not null;
+        if (!IsPortable && Dir is { } dir)
+            text = TextFile.Read(dir + FileName);
+
         if (text is not null)
         {
             try
@@ -229,14 +254,55 @@ internal sealed class Settings
         return new Settings();
     }
 
-    public unsafe void Save()
+    public void Save()
+    {
+        if (IsPortable && PortablePath is { } portable)
+            TextFile.Write(portable, ToJson());
+        else
+            SaveToAppData(ToJson());
+    }
+
+    static unsafe bool SaveToAppData(string json)
     {
         string? dir = Dir;
         if (dir is null)
-            return;
+            return false;
         fixed (char* p = dir)
             PInvoke.CreateDirectory(p, null);
-        TextFile.Write(dir + FileName, ToJson());
+        return TextFile.Write(dir + FileName, json);
+    }
+
+    /// <summary>
+    /// Switch where settings live. On: write them next to montab.exe (the %APPDATA% copy is
+    /// left as it was). Off: write them back to %APPDATA%, then delete the portable file so
+    /// the next start doesn't pick it up again. false — the new location couldn't be written
+    /// (e.g. the exe sits in a read-only folder); nothing changed.
+    /// </summary>
+    public unsafe bool SetPortable(bool portable)
+    {
+        if (portable == IsPortable)
+            return true;
+        string json = ToJson();
+        if (PortablePath is not { } path)
+            return false;
+
+        if (portable)
+        {
+            if (!TextFile.Write(path, json))
+                return false;
+        }
+        else
+        {
+            if (!SaveToAppData(json))
+                return false;
+            fixed (char* p = path)
+            {
+                if (!PInvoke.DeleteFile(p))
+                    return false; // still there → the next start would be portable again
+            }
+        }
+        IsPortable = portable;
+        return true;
     }
 
     // Формат файла — тот же, что писал System.Text.Json (отступ 2 пробела, enum

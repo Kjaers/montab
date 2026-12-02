@@ -28,6 +28,18 @@ internal static class Strings
     public static string HoverMagnifier => Russian ? "Лупа над развёрнутым превью" : "Magnify expanded previews";
     public static string MagnifierDelay => Russian ? "Задержка лупы" : "Magnifier delay";
     public static string ScreenShareProtection => Russian ? "Скрывать заголовки окон" : "Screen share protection";
+    // Portable mode
+    public static string PortableMode => Russian ? "Портативный режим" : "Portable mode";
+    public static string PortableOn => Russian
+        ? "Настройки хранятся рядом с montab.exe (montab.settings.json) и переезжают вместе с ним."
+        : "Settings are saved next to montab.exe (montab.settings.json) and travel with it.";
+    public static string PortableOff => Russian
+        ? "Настройки хранятся на этом компьютере, в %APPDATA%\\montab."
+        : "Settings are saved on this PC, in %APPDATA%\\montab.";
+    public static string PortableFailed => Russian
+        ? "Не удалось записать файл рядом с montab.exe — папка недоступна для записи."
+        : "Couldn't write next to montab.exe — that folder isn't writable.";
+
     // Groups
     public static string GroupsSection => Russian ? "Группы" : "Groups";
     public static string GroupSimilar => Russian ? "Группировать похожие окна" : "Group similar windows";
