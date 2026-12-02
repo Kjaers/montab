@@ -282,6 +282,8 @@ internal sealed unsafe class TrayIcon : IDisposable
                 if (wParam.Value == HealTimerId)
                 {
                     PInvoke.KillTimer(hwnd, HealTimerId);
+                    // Height first: e.g. taskbar auto-hide switched on/off changes the strip
+                    _host.RefitPanels();
                     // Наша же перерегистрация меняет work area и снова приводит сюда;
                     // лимит попыток — на случай, если shell полосу так и не отдаёт.
                     if (_healAttempts < MaxHealAttempts && _host.HealAppBars())

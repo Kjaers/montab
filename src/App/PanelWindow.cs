@@ -510,14 +510,51 @@ internal sealed unsafe class PanelWindow
     /// </summary>
     RECT PanelBand()
     {
-        var band = _display.Rect;
+        var monitor = _display.Rect;
+        var band = monitor;
         var mi = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
         if (PInvoke.GetMonitorInfo(_display.Handle, ref mi) && mi.rcWork.bottom > mi.rcWork.top)
         {
             band.top = mi.rcWork.top;
             band.bottom = mi.rcWork.bottom;
         }
+
+        // An auto-hide taskbar takes no work area, yet slides over this strip when it pops up:
+        // keep its slot free so it isn't covered by the panel (nor covers the footer buttons)
+        band.top = Math.Max(band.top, monitor.top + AutoHideBarThickness(PInvoke.ABE_TOP));
+        band.bottom = Math.Min(band.bottom, monitor.bottom - AutoHideBarThickness(PInvoke.ABE_BOTTOM));
+        if (band.bottom <= band.top)
+            band = monitor; // never collapse the panel because of odd shell geometry
         return band;
+    }
+
+    /// <summary>Height of an auto-hide taskbar on the given top/bottom edge of this monitor; 0 if none.</summary>
+    int AutoHideBarThickness(uint edge)
+    {
+        var abd = new Windows.Win32.UI.Shell.APPBARDATA
+        {
+            cbSize = (uint)sizeof(Windows.Win32.UI.Shell.APPBARDATA),
+            uEdge = edge,
+            rc = _display.Rect,
+        };
+        nuint bar = PInvoke.SHAppBarMessage(PInvoke.ABM_GETAUTOHIDEBAREX, ref abd);
+        if (bar == 0 || !PInvoke.GetWindowRect(new HWND((nint)bar), out RECT r))
+            return 0;
+        // The hidden bar keeps its full size (it's just moved mostly off-screen); cap the
+        // thickness so a misreported rect can't swallow the panel
+        return Math.Clamp(r.bottom - r.top, 0, (_display.Height) / 4);
+    }
+
+    /// <summary>
+    /// The panel's height no longer matches its strip (an auto-hide taskbar was switched
+    /// on/off, the work area changed): it needs to be placed again.
+    /// </summary>
+    public bool NeedsRefit()
+    {
+        if (_hwnd == default || _resizing || !PInvoke.GetWindowRect(_hwnd, out RECT wnd))
+            return false;
+        var band = PanelBand();
+        return wnd.top != band.top || wnd.bottom != band.bottom;
     }
 
     void DragSetSize(bool keepZOrder = false)

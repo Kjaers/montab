@@ -130,6 +130,19 @@ internal sealed unsafe class PanelHost
     }
 
     /// <summary>
+    /// The usable screen area changed (taskbar auto-hide toggled, taskbar resized or moved):
+    /// re-place panels whose height no longer fits their strip.
+    /// </summary>
+    public void RefitPanels()
+    {
+        foreach (var panel in _panels.Values)
+        {
+            if (panel.NeedsRefit())
+                panel.Relayout();
+        }
+    }
+
+    /// <summary>
     /// Левый клик по иконке в трее: убрать/вернуть панели на всех мониторах.
     /// Настройки мониторов не трогаются — при возврате всё как было.
     /// </summary>
