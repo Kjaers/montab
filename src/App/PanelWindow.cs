@@ -231,6 +231,36 @@ internal sealed unsafe class PanelWindow
             PInvoke.InvalidateRect(_hwnd, null, false);
     }
 
+    /// <summary>
+    /// The panel never activates (WS_EX_NOACTIVATE) — except while a shell flyout
+    /// (Start, search…) is open: that keeps the foreground from a no-activate window,
+    /// and the window we focus only flashes. Clicking an activatable window closes the
+    /// flyout properly, so the style is dropped for that time. WM_MOUSEACTIVATE still
+    /// answers MA_NOACTIVATE: the panel itself never takes focus.
+    /// </summary>
+    public void UpdateActivatable()
+    {
+        if (_hwnd == default)
+            return;
+        bool flyout = SwitchController.ShellFlyoutHasForeground();
+        if (_activatable && !flyout)
+            _flyoutClosedTick = Environment.TickCount64;
+        _activatable = flyout;
+        SetNoActivate(!flyout);
+    }
+
+    bool _activatable;     // WS_EX_NOACTIVATE dropped: a shell flyout has the foreground
+    long _flyoutClosedTick;
+    bool _pressOverFlyout; // this click closed a flyout (see OnClick)
+
+    void SetNoActivate(bool on)
+    {
+        var style = (WINDOW_EX_STYLE)unchecked((uint)PInvoke.GetWindowLongPtr(_hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE));
+        var wanted = on ? style | WINDOW_EX_STYLE.WS_EX_NOACTIVATE : style & ~WINDOW_EX_STYLE.WS_EX_NOACTIVATE;
+        if (wanted != style)
+            PInvoke.SetWindowLongPtr(_hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, (nint)(uint)wanted);
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     static LRESULT StaticWndProc(HWND hwnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
@@ -343,7 +373,13 @@ internal sealed unsafe class PanelWindow
                 }
                 break;
 
+            case PInvoke.WM_MOUSEACTIVATE:
+                return new LRESULT((nint)PInvoke.MA_NOACTIVATE); // see UpdateActivatable
+
             case PInvoke.WM_LBUTTONDOWN:
+                // The press closes the flyout, and Start hands the foreground straight back
+                // to the window it covered — possibly before or after we hear about it
+                _pressOverFlyout = _activatable || Environment.TickCount64 - _flyoutClosedTick < 500;
                 if (IsInGrip(GetXLParam(lParam)))
                 {
                     _resizing = true;
@@ -388,6 +424,7 @@ internal sealed unsafe class PanelWindow
                     OnClick(GetXLParam(lParam), GetYLParam(lParam),
                         ((nint)wParam.Value & MK_CONTROL) != 0, ((nint)wParam.Value & MK_SHIFT) != 0);
                 }
+                UpdateActivatable(); // the click may have closed a flyout without a new foreground
                 return new LRESULT(0);
 
             case PInvoke.WM_RBUTTONDOWN:
@@ -1147,8 +1184,9 @@ internal sealed unsafe class PanelWindow
         // on focus/minimize/restore, so a quick second click lands on what you aimed at.
         // (Only ✕ keeps a repeat guard: closing removes the row and the next one slides up.)
         var item = li.Window;
-        // Shift+click minimizes; a plain click on the focused window minimizes it too
-        if (shift || item.Hwnd == _tracker.ForegroundWindow)
+        // Shift+click minimizes; a plain click on the focused window minimizes it too —
+        // unless Start was open: then the window was behind it, and the click means "show it"
+        if (shift || (item.Hwnd == _tracker.ForegroundWindow && !_pressOverFlyout))
         {
             if (!item.IsMinimized)
                 Minimize(item);

@@ -63,4 +63,27 @@ internal sealed class SwitchController
             PInvoke.SetForegroundWindow(goal);
         }
     }
+
+    /// <summary>
+    /// Is the foreground a shell flyout (Start, search, notification centre, tray
+    /// overflow)? While one is open it keeps the foreground from a panel that
+    /// never activates: the window we try to focus only flashes.
+    /// </summary>
+    public static unsafe bool ShellFlyoutHasForeground()
+    {
+        HWND foreground = PInvoke.GetForegroundWindow();
+        if (foreground == default)
+            return false;
+        Span<char> buffer = stackalloc char[64];
+        fixed (char* p = buffer)
+        {
+            int length = PInvoke.GetClassName(foreground, p, buffer.Length);
+            if (length <= 0)
+                return false;
+            var name = buffer[..length];
+            return name.SequenceEqual("Windows.UI.Core.CoreWindow")
+                || name.SequenceEqual("TopLevelWindowForOverflowXamlIsland")
+                || name.SequenceEqual("XamlExplorerHostIslandWindow");
+        }
+    }
 }
