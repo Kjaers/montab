@@ -252,8 +252,9 @@ internal sealed unsafe class Renderer : IDisposable
     }
 
     /// <summary>
-    /// Footer bar, split in two buttons: screen share protection (eye) on the left half,
-    /// settings (cog) on the right. The eye turns accent-coloured while protection is on.
+    /// Footer, two rows of two buttons: new browser window (globe) and new File Explorer
+    /// window (folder) on top; screen share protection (eye) and settings (cog) below. The
+    /// eye turns accent-coloured while protection is on.
     /// </summary>
     void DrawFooter(RECT client, FooterButton hover, bool protect)
     {
@@ -261,6 +262,11 @@ internal sealed unsafe class Renderer : IDisposable
         PInvoke.FillRect(_memDc, in bar, _bgBrush);
 
         PInvoke.SelectObject(_memDc, (HGDIOBJ)_iconFont.Value);
+        // Segoe MDL2 Assets: E774 = Globe, ED25 = OpenFolderHorizontal
+        DrawFooterButton(LayoutEngine.FooterButtonRect(client, _footer, FooterButton.Browser),
+            "\uE774", hover == FooterButton.Browser, active: false);
+        DrawFooterButton(LayoutEngine.FooterButtonRect(client, _footer, FooterButton.Explorer),
+            "\uED25", hover == FooterButton.Explorer, active: false);
         // Segoe MDL2 Assets: E890 = View (eye), ED1A = Hide (crossed-out eye), E713 = Settings
         DrawFooterButton(LayoutEngine.FooterButtonRect(client, _footer, FooterButton.Privacy),
             protect ? "" : "", hover == FooterButton.Privacy, protect);

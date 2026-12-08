@@ -789,7 +789,7 @@ internal sealed unsafe class PanelWindow
         var content = ContentRect();
         if (!IsInFooter(clientY) || clientY >= content.bottom)
             return FooterButton.None; // the taskbar slot below the footer isn't a button
-        return LayoutEngine.FooterButtonAt(content, clientX);
+        return LayoutEngine.FooterButtonAt(content, _footerPx, clientX, clientY);
     }
 
     void UpdateFooterHover(int clientX, int clientY)
@@ -1196,6 +1196,12 @@ internal sealed unsafe class PanelWindow
                 return;
             case FooterButton.Settings:
                 _host.ToggleSettings(this);
+                return;
+            case FooterButton.Browser:
+                _host.OpenBrowserWindow(this);
+                return;
+            case FooterButton.Explorer:
+                _host.OpenExplorerWindow(this);
                 return;
         }
 

@@ -4,12 +4,17 @@ using Windows.Win32.Foundation;
 
 namespace Montab.UI;
 
-/// <summary>The two buttons sharing the footer: left half and right half.</summary>
+/// <summary>
+/// Footer buttons, two rows of two: new browser window | new File Explorer window on top,
+/// screen share protection | settings below.
+/// </summary>
 internal enum FooterButton
 {
     None,
     Privacy,
     Settings,
+    Browser,
+    Explorer,
 }
 
 internal readonly struct LayoutItem(WindowItem window, RECT bounds, RECT preview, RECT label, bool isStrip,
@@ -42,8 +47,10 @@ internal sealed class LayoutEngine
     /// <summary>Высота «ручки» сверху панели — за неё панель перетаскивают на другой монитор/край.</summary>
     public const int HeaderLogical = 14;
 
-    /// <summary>Height of the fixed footer at the bottom of the panel with the settings cog.</summary>
-    public const int FooterLogical = 28;
+    /// <summary>Height of the fixed footer at the bottom of the panel: two rows of buttons.</summary>
+    public const int FooterLogical = 2 * FooterRowLogical;
+
+    const int FooterRowLogical = 28;
 
     const int StripHeightLogical = 22;
     // Same as a row: expanding a row into a preview keeps its title exactly where it was,
@@ -184,16 +191,29 @@ internal sealed class LayoutEngine
         return new RECT { left = label.right - size, top = label.top, right = label.right, bottom = label.bottom };
     }
 
-    /// <summary>Footer button under x: screen share protection on the left half, settings on the right.</summary>
-    public static FooterButton FooterButtonAt(RECT client, int x)
-        => x < (client.left + client.right) / 2 ? FooterButton.Privacy : FooterButton.Settings;
+    /// <summary>Footer button under the point (it must be inside the footer).</summary>
+    public static FooterButton FooterButtonAt(RECT client, int footerPx, int x, int y)
+    {
+        bool left = x < (client.left + client.right) / 2;
+        bool topRow = y < client.bottom - footerPx / 2;
+        return topRow
+            ? left ? FooterButton.Browser : FooterButton.Explorer
+            : left ? FooterButton.Privacy : FooterButton.Settings;
+    }
 
     public static RECT FooterButtonRect(RECT client, int footerPx, FooterButton button)
     {
         int mid = (client.left + client.right) / 2;
-        return button == FooterButton.Privacy
-            ? new RECT { left = client.left, top = client.bottom - footerPx, right = mid, bottom = client.bottom }
-            : new RECT { left = mid, top = client.bottom - footerPx, right = client.right, bottom = client.bottom };
+        int split = client.bottom - footerPx / 2;
+        bool topRow = button is FooterButton.Browser or FooterButton.Explorer;
+        bool left = button is FooterButton.Browser or FooterButton.Privacy;
+        return new RECT
+        {
+            left = left ? client.left : mid,
+            right = left ? mid : client.right,
+            top = topRow ? client.bottom - footerPx : split,
+            bottom = topRow ? split : client.bottom,
+        };
     }
 
     public static int Scale(int logical, uint dpi) => (int)(logical * dpi / 96.0);

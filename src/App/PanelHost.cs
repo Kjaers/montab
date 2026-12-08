@@ -50,6 +50,7 @@ internal sealed unsafe class PanelHost
         _tracker.ForegroundChanged += _switch.OnForegroundChanged;
         _tracker.ForegroundChanged += _ => UpdateActivatable();
         _tracker.ForegroundChanged += OnForegroundChanged;
+        _tracker.Added += OnWindowAdded;
         // Автопереходы по истории не идут в свёрнутые окна
         _switch.IsEligibleTarget = hwnd => _tracker.TryGet(hwnd, out var item) && !item.IsMinimized;
 
@@ -64,6 +65,43 @@ internal sealed unsafe class PanelHost
     {
         foreach (var panel in _panels.Values)
             panel.UpdateActivatable();
+    }
+
+    /// <summary>A window we launched from a footer button and still have to bring to its panel's screen.</summary>
+    (string ExeName, HMONITOR Monitor, long Deadline)? _awaited;
+
+    /// <summary>Footer globe: a new window of the default browser, on this panel's screen.</summary>
+    public void OpenBrowserWindow(PanelWindow panel)
+    {
+        if (Launcher.StartBrowserWindow() is { } exeName)
+            Await(exeName, panel);
+    }
+
+    /// <summary>Footer folder: a new File Explorer window, on this panel's screen.</summary>
+    public void OpenExplorerWindow(PanelWindow panel)
+    {
+        if (Launcher.StartExplorerWindow())
+            Await("explorer", panel);
+    }
+
+    void Await(string exeName, PanelWindow panel) =>
+        // Browsers can take a while to start cold; after that, a window of theirs is not ours to move
+        _awaited = (exeName, panel.Monitor, Environment.TickCount64 + 15_000);
+
+    void OnWindowAdded(WindowItem item)
+    {
+        if (_awaited is not { } awaited)
+            return;
+        if (Environment.TickCount64 > awaited.Deadline)
+        {
+            _awaited = null;
+            return;
+        }
+        if (!string.Equals(item.ExeName, awaited.ExeName, StringComparison.OrdinalIgnoreCase))
+            return;
+        _awaited = null;
+        Launcher.MoveToMonitor(item.Hwnd, awaited.Monitor);
+        _switch.Activate(item.Hwnd);
     }
 
     void OnForegroundChanged(HWND foreground)

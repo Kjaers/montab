@@ -253,6 +253,13 @@ DeleteFileW
 FlushFileBuffers
 MoveFileExW
 
+// footer launch buttons: new browser / File Explorer window, moved to the panel's screen
+AssocQueryStringW
+ShellExecuteW
+AllowSetForegroundWindow
+SetWindowPlacement
+IsZoomed
+
 // clock in the auto-hide taskbar strip (user locale formatting)
 GetTimeFormatEx
 GetDateFormatEx

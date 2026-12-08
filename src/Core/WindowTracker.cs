@@ -44,6 +44,9 @@ internal sealed unsafe class WindowTracker : IDisposable
     /// <summary>Сменилось foreground-окно (для истории переключений).</summary>
     public event Action<HWND>? ForegroundChanged;
 
+    /// <summary>A window appeared after start (not the ones found at startup).</summary>
+    public event Action<WindowItem>? Added;
+
     public void Start()
     {
         s_instance = this;
@@ -208,6 +211,7 @@ internal sealed unsafe class WindowTracker : IDisposable
         // Новые живые — сверху; новые свёрнутые — первыми среди полосок
         _items.Insert(item.IsMinimized ? StripBoundary() : 0, item);
         _byHwnd[hwnd] = item;
+        Added?.Invoke(item);
         Changed?.Invoke();
     }
 
