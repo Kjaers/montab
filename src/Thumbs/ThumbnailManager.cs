@@ -3,6 +3,7 @@ using Montab.UI;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Montab.Thumbs;
 
@@ -84,6 +85,15 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
                 PInvoke.DwmQueryThumbnailSourceSize(state.Thumb, out SIZE kept);
                 sourceW = kept.cx;
                 sourceH = kept.cy;
+                li.Window.NoKeptImage = IsPlaceholder(source, sourceW, sourceH);
+                if (li.Window.NoKeptImage)
+                {
+                    // The renderer draws the app icon in its place; keep the thumbnail
+                    // registered but hidden, so a later Sync can look again cheaply
+                    var hidden = new DWM_THUMBNAIL_PROPERTIES { dwFlags = PInvoke.DWM_TNP_VISIBLE, fVisible = false };
+                    PInvoke.DwmUpdateThumbnailProperties(state.Thumb, &hidden);
+                    continue;
+                }
                 if (sourceW > 0 && sourceH > 0)
                 {
                     double aspect = (double)sourceW / sourceH;
@@ -96,6 +106,7 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
             }
             else
             {
+                li.Window.NoKeptImage = false;
                 PInvoke.GetClientRect(source, out RECT client);
                 sourceW = client.right - client.left;
                 sourceH = client.bottom - client.top;
@@ -153,6 +164,25 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
         foreach (var hwnd in _stale)
             _thumbs.Remove(hwnd);
         return aspectChanged;
+    }
+
+    /// <summary>
+    /// When Windows kept no image of a minimized window, DWM serves a small stock picture
+    /// instead (200×125: a white-to-grey gradient with the app icon) that stretches into a
+    /// blank white preview. A real kept image is the whole window at its own size.
+    /// </summary>
+    static bool IsPlaceholder(HWND source, int keptW, int keptH)
+    {
+        if (keptW <= 0 || keptH <= 0)
+            return true;
+        var placement = new WINDOWPLACEMENT { length = (uint)sizeof(WINDOWPLACEMENT) };
+        if (!PInvoke.GetWindowPlacement(source, ref placement))
+            return false;
+        int normalW = placement.rcNormalPosition.right - placement.rcNormalPosition.left;
+        int normalH = placement.rcNormalPosition.bottom - placement.rcNormalPosition.top;
+        if (keptW == 200 && keptH == 125)
+            return normalW != 200 || normalH != 125;
+        return keptW * 2 < normalW && keptH * 2 < normalH;
     }
 
     /// <summary>

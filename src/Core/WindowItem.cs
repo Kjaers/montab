@@ -33,6 +33,13 @@ internal sealed class WindowItem
     /// <summary>Whether it is drawn as a preview (otherwise a row), given its current state.</summary>
     public bool ShowsPreview => IsMinimized ? MinimizedExpanded : Expanded;
 
+    /// <summary>
+    /// Minimized, and Windows kept no image of it (it was minimized before a sleep, display
+    /// change or sign-in, or started minimized): DWM offers only a white placeholder, so the
+    /// preview shows the app icon instead. Updated whenever its preview is laid out.
+    /// </summary>
+    public bool NoKeptImage;
+
     /// <summary>Соотношение сторон клиентской области источника (w/h).</summary>
     public double Aspect = 16.0 / 10.0;
 

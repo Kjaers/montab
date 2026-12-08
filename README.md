@@ -26,7 +26,8 @@ private memory with a panel on every monitor, ~0% CPU when idle.
   the tray.
 - A vertical taskbar: every window is a compact row (icon + title) by default;
   right-click any row to expand it into a live preview (aspect ratio preserved).
-  Minimized windows can be peeked at too — they show how they last looked.
+  Minimized windows can be peeked at too — they show how they last looked
+  (or the app icon, if Windows kept no image of them, e.g. after a sleep).
 - Rows stay where you put them: minimizing or restoring doesn't move them,
   and right-drag reorders them.
 - Groups: windows of similar programs are gathered under collapsible headers

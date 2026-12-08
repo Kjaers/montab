@@ -26,6 +26,9 @@ internal static class Strings
     public static string Scale => Russian ? "Масштаб" : "Scale";
     public static string ExpandByDefault => Russian ? "Превью по умолчанию" : "Expand windows by default";
     public static string HoverMagnifier => Russian ? "Лупа над развёрнутым превью" : "Magnify expanded previews";
+    public static string NoKeptImage => Russian
+        ? "Нет превью: Windows не сохранила изображение свёрнутого окна. Оно появится, когда окно снова откроют."
+        : "No preview: Windows kept no image of this minimized window. It appears once the window has been open again.";
     public static string ShowClock => Russian ? "Часы, когда таскбар скрыт" : "Clock when taskbar hides";
     public static string MagnifierDelay => Russian ? "Задержка лупы" : "Magnifier delay";
     public static string ScreenShareProtection => Russian ? "Скрывать заголовки окон" : "Screen share protection";

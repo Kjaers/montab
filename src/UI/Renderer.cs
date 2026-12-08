@@ -96,6 +96,8 @@ internal sealed unsafe class Renderer : IDisposable
                 bool isDragged = li.Window == dragged;
                 // Screen share protection: every title blurred except the row under the pointer
                 DrawLabel(li, isActive, li.Window == hoverClose, isDragged, blurTitle: protect && li.Window != revealed);
+                if (!li.IsStrip && li.Window.NoKeptImage)
+                    DrawNoKeptImage(li);
                 // After the label: the frame's top edge sits on the label's top pixels (see DrawOutline).
                 // Live tiles always get a frame; a strip only when it is the active
                 // window (compact mode), so the taskbar shows which one has focus.
@@ -370,6 +372,44 @@ internal sealed unsafe class Renderer : IDisposable
         {
             PInvoke.FrameRect(_memDc, in frame, brush);
             frame.left++; frame.top++; frame.right--; frame.bottom--;
+        }
+    }
+
+    /// <summary>
+    /// Stand-in for a minimized window Windows kept no image of (DWM would show a white
+    /// placeholder): the app icon, large, over a short explanation.
+    /// </summary>
+    void DrawNoKeptImage(LayoutItem li)
+    {
+        var area = LayoutEngine.FitRect(li.Preview, li.Window.Aspect);
+        PInvoke.FillRect(_memDc, in area, _stripBrush);
+
+        int icon = Math.Min(_iconSize * 2, Math.Max(0, area.bottom - area.top - 2 * _pad));
+        var text = new RECT { left = area.left + _pad, right = area.right - _pad, top = 0, bottom = 0 };
+        string note = Strings.NoKeptImage;
+        int textH;
+        fixed (char* p = note)
+        {
+            PInvoke.DrawText(_memDc, p, note.Length, &text,
+                DRAW_TEXT_FORMAT.DT_CALCRECT | DRAW_TEXT_FORMAT.DT_WORDBREAK | DRAW_TEXT_FORMAT.DT_NOPREFIX);
+            textH = text.bottom - text.top;
+            text.left = area.left + _pad;
+            text.right = area.right - _pad;
+            // Icon and text centred as one block; the text drops out if the preview is too short
+            bool fits = icon + _pad + textH <= area.bottom - area.top - 2 * _pad;
+            int block = fits ? icon + _pad + textH : icon;
+            int top = area.top + (area.bottom - area.top - block) / 2;
+            if (li.Window.Icon != default && icon > 0)
+                PInvoke.DrawIconEx(_memDc, (area.left + area.right - icon) / 2, top, li.Window.Icon,
+                    icon, icon, 0, default, DI_FLAGS.DI_NORMAL);
+            if (fits)
+            {
+                text.top = top + icon + _pad;
+                text.bottom = text.top + textH;
+                PInvoke.SetTextColor(_memDc, TextDimColor);
+                PInvoke.DrawText(_memDc, p, note.Length, &text,
+                    DRAW_TEXT_FORMAT.DT_CENTER | DRAW_TEXT_FORMAT.DT_WORDBREAK | DRAW_TEXT_FORMAT.DT_NOPREFIX);
+            }
         }
     }
 
