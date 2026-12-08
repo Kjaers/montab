@@ -11,23 +11,23 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Montab.App;
 
 /// <summary>
-/// Иконка в области уведомлений: левый клик убирает и возвращает панели на всех
-/// мониторах (иконка при этом гаснет), правый — открывает меню со списком
-/// мониторов, у каждого переключатели «включено» и «слева/справа».
-/// Её скрытое окно заодно ловит смену конфигурации дисплеев и конец сеанса —
-/// панелей может не быть вовсе, а приложение работать должно.
+/// Notification area icon: left click hides and restores the panels on every
+/// display (the icon dims meanwhile), right click opens a menu listing the
+/// displays, each with "enabled" and "left/right" toggles.
+/// Its hidden window also catches display configuration changes and the end of the
+/// session: there may be no panels at all, and the app still has to work.
 /// </summary>
 internal sealed unsafe class TrayIcon : IDisposable
 {
     const string ClassName = "montab.tray";
     const uint TrayCallback = 0x8000 + 1; // WM_APP + 1
     const uint IconId = 1;
-    /// <summary>Иконка приложения в ресурсах exe (классический IDI_APPLICATION).</summary>
+    /// <summary>App icon in the exe's resources (the classic IDI_APPLICATION).</summary>
     const int AppIconResource = 32512;
-    /// <summary>Яркость и непрозрачность иконки в состоянии «панели скрыты».</summary>
+    /// <summary>Brightness and opacity of the icon in the "panels hidden" state.</summary>
     const uint DimPercent = 60;
 
-    // Команды монитора: CmdMonitorBase + индекс * MonitorStride + действие
+    // Display commands: CmdMonitorBase + index * MonitorStride + action
     const uint CmdAutostart = 1;
     const uint CmdExit = 2;
     const uint CmdSettings = 3;
@@ -40,11 +40,11 @@ internal sealed unsafe class TrayIcon : IDisposable
     static bool s_classRegistered;
 
     readonly PanelHost _host;
-    /// <summary>Explorer перезапустился — иконку нужно добавить заново.</summary>
+    /// <summary>Explorer restarted: the icon has to be added again.</summary>
     readonly uint _taskbarCreated = PInvoke.RegisterWindowMessage("TaskbarCreated");
     HWND _hwnd;
-    HICON _icon;         // цветная: панели на экранах
-    HICON _iconHidden;   // приглушённая: панели скрыты
+    HICON _icon;         // in colour: panels are on screen
+    HICON _iconHidden;   // dimmed: panels are hidden
     bool _showingHidden;
 
     public TrayIcon(PanelHost host, HINSTANCE hInstance)
@@ -68,8 +68,8 @@ internal sealed unsafe class TrayIcon : IDisposable
             s_classRegistered = true;
         }
 
-        // Окно не показывается, но обычное (не message-only): меню всплывающего
-        // типа требует владельца, способного стать foreground.
+        // The window is never shown, but it's a normal one (not message-only): a popup
+        // menu needs an owner that can become the foreground window.
         _hwnd = PInvoke.CreateWindowEx(
             WINDOW_EX_STYLE.WS_EX_TOOLWINDOW,
             ClassName, "montab", WINDOW_STYLE.WS_POPUP,
@@ -91,15 +91,15 @@ internal sealed unsafe class TrayIcon : IDisposable
             hInstance, new PCWSTR((char*)AppIconResource), GDI_IMAGE_TYPE.IMAGE_ICON, cx, cy,
             IMAGE_FLAGS.LR_DEFAULTCOLOR);
 
-        // Без ресурса (отладочная сборка без иконки) — хотя бы системная заглушка
+        // No resource (a debug build without the icon): at least the system placeholder
         return handle == default
             ? PInvoke.LoadIcon(default, PInvoke.IDI_APPLICATION)
             : new HICON(handle.Value);
     }
 
     /// <summary>
-    /// Обесцвеченная и приглушённая копия иконки — состояние «панели скрыты».
-    /// Отдельного ресурса нет намеренно: рисунок один, вариант считается из него.
+    /// A desaturated, dimmed copy of the icon: the "panels hidden" state.
+    /// There's deliberately no separate resource: one drawing, the variant is computed from it.
     /// </summary>
     static HICON CreateDimmed(HICON source, int cx, int cy)
     {
@@ -127,7 +127,7 @@ internal sealed unsafe class TrayIcon : IDisposable
         PInvoke.SelectObject(dc, oldBitmap);
         PInvoke.DeleteDC(dc);
 
-        // Пиксели premultiplied: серый берём как есть, гасим цвет и альфу вместе
+        // Pixels are premultiplied: take the grey as is, fade colour and alpha together
         uint* px = (uint*)bits;
         for (int i = 0; i < cx * cy; i++)
         {
@@ -142,7 +142,7 @@ internal sealed unsafe class TrayIcon : IDisposable
             px[i] = (a << 24) | (gray << 16) | (gray << 8) | gray;
         }
 
-        // 32-битной иконке маска не нужна по существу, но CreateIconIndirect её требует
+        // A 32-bit icon doesn't really need a mask, but CreateIconIndirect requires one
         var mask = PInvoke.CreateBitmap(cx, cy, 1, 1, null);
         var info = new ICONINFO { fIcon = true, hbmColor = color, hbmMask = mask };
         var dimmed = PInvoke.CreateIconIndirect(in info);
@@ -178,7 +178,7 @@ internal sealed unsafe class TrayIcon : IDisposable
         PInvoke.Shell_NotifyIcon(NOTIFY_ICON_MESSAGE.NIM_ADD, in data);
     }
 
-    /// <summary>Приводит иконку в соответствие состоянию панелей (вызывает хост).</summary>
+    /// <summary>Brings the icon in line with the panels' state (called by the host).</summary>
     public void SyncIcon()
     {
         if (_hwnd == default || _showingHidden == _host.Hidden)
@@ -231,7 +231,7 @@ internal sealed unsafe class TrayIcon : IDisposable
     const nuint SpiSetWorkArea = 0x002F;
     int _healAttempts;
 
-    /// <summary>Отложенная проверка: shell'у нужно время устаканить рабочую область.</summary>
+    /// <summary>Delayed check: the shell needs time to settle the work area.</summary>
     void ScheduleHeal(bool resetAttempts = true)
     {
         if (resetAttempts)
@@ -257,7 +257,7 @@ internal sealed unsafe class TrayIcon : IDisposable
             case TrayCallback:
                 uint mouse = (uint)(lParam.Value & 0xFFFF);
                 if (mouse == PInvoke.WM_LBUTTONUP)
-                    _host.ToggleHidden(); // быстрое «убрать/вернуть панели на всех экранах»
+                    _host.ToggleHidden(); // quick "hide/restore the panels on every screen"
                 else if (mouse == PInvoke.WM_RBUTTONUP)
                     ShowMenu();
                 return new LRESULT(0);
@@ -268,7 +268,7 @@ internal sealed unsafe class TrayIcon : IDisposable
                 return new LRESULT(0);
 
             case PInvoke.WM_POWERBROADCAST:
-                // Выход из сна/гибернации: shell может сбросить work area
+                // Resume from sleep/hibernation: the shell may reset the work area
                 if (wParam.Value is PbtResumeSuspend or PbtResumeAutomatic)
                     ScheduleHeal();
                 break;
@@ -284,8 +284,8 @@ internal sealed unsafe class TrayIcon : IDisposable
                     PInvoke.KillTimer(hwnd, HealTimerId);
                     // Height first: e.g. taskbar auto-hide switched on/off changes the strip
                     _host.RefitPanels();
-                    // Наша же перерегистрация меняет work area и снова приводит сюда;
-                    // лимит попыток — на случай, если shell полосу так и не отдаёт.
+                    // Our own re-registration changes the work area and leads here again;
+                    // the attempt limit covers a shell that never gives the strip back.
                     if (_healAttempts < MaxHealAttempts && _host.HealAppBars())
                         _healAttempts++;
                     else if (_healAttempts < MaxHealAttempts)
@@ -299,7 +299,7 @@ internal sealed unsafe class TrayIcon : IDisposable
                 return new LRESULT(0);
 
             case PInvoke.WM_ENDSESSION:
-                // Выключение/перезагрузка Windows: WM_DESTROY может не прийти
+                // Windows shutting down / restarting: WM_DESTROY may never arrive
                 if (wParam.Value != 0)
                     _host.Save();
                 break;
@@ -354,7 +354,7 @@ internal sealed unsafe class TrayIcon : IDisposable
             PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdExit, Strings.Exit);
 
             PInvoke.GetCursorPos(out System.Drawing.Point pt);
-            // Классическая пара из MSDN: без неё меню трея не закрывается кликом мимо
+            // The classic pair from MSDN: without it the tray menu doesn't close on a click elsewhere
             PInvoke.SetForegroundWindow(_hwnd);
             var cmd = PInvoke.TrackPopupMenu(
                 menu,
@@ -367,7 +367,7 @@ internal sealed unsafe class TrayIcon : IDisposable
         }
         finally
         {
-            PInvoke.DestroyMenu(menu); // вместе с подменю
+            PInvoke.DestroyMenu(menu); // submenus included
         }
     }
 

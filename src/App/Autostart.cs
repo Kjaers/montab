@@ -4,7 +4,7 @@ using Windows.Win32.System.Registry;
 
 namespace Montab.App;
 
-/// <summary>Автозапуск через классический ключ Run текущего пользователя.</summary>
+/// <summary>Start with Windows via the current user's classic Run key.</summary>
 internal static unsafe class Autostart
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -14,7 +14,7 @@ internal static unsafe class Autostart
     {
         fixed (char* key = RunKey, name = ValueName)
         {
-            // Нужен только факт: строковое значение есть — буфер под данные не передаётся
+            // Only whether it exists matters: a string value is there, so no data buffer is passed
             return PInvoke.RegGetValue(
                 HKEY.HKEY_CURRENT_USER, key, name,
                 REG_ROUTINE_FLAGS.RRF_RT_REG_SZ | REG_ROUTINE_FLAGS.RRF_RT_REG_EXPAND_SZ | REG_ROUTINE_FLAGS.RRF_NOEXPAND,

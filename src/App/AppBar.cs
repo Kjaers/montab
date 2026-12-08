@@ -6,8 +6,8 @@ using Windows.Win32.UI.Shell;
 namespace Montab.App;
 
 /// <summary>
-/// Обёртка протокола AppBar (SHAppBarMessage): регистрация панели у shell,
-/// резервирование края рабочей области, согласование позиции.
+/// Wrapper for the AppBar protocol (SHAppBarMessage): registering the panel with the shell,
+/// reserving an edge of the work area, negotiating the position.
 /// </summary>
 internal sealed unsafe class AppBar
 {
@@ -51,8 +51,8 @@ internal sealed unsafe class AppBar
     }
 
     /// <summary>
-    /// Согласовывает с shell полосу заданной ширины у левого/правого края монитора
-    /// и возвращает итоговый прямоугольник, в который нужно поставить окно.
+    /// Negotiates with the shell a strip of the given width at the left/right edge of the monitor
+    /// and returns the final rectangle to put the window in.
     /// The strip is reserved again (ABM_SETPOS) only when it differs from the one already
     /// reserved or from where the window is: re-reserving the same strip has the shell
     /// re-lay out the work area for nothing.

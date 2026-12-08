@@ -38,13 +38,13 @@ internal readonly struct GroupHeaderLayout(GroupSettings group, RECT bounds, int
 }
 
 /// <summary>
-/// Раскладка ленты: живые тайлы (превью по аспекту окна-источника + подпись)
-/// и полоски свёрнутых окон. Все размеры предвычисляются на текущий DPI,
-/// список раскладки переиспользуется между кадрами (ноль аллокаций в кадре).
+/// Layout of the list: live tiles (preview at the source window's aspect + label)
+/// and strips for minimized windows. All sizes are precomputed for the current DPI;
+/// the layout list is reused between frames (zero allocations per frame).
 /// </summary>
 internal sealed class LayoutEngine
 {
-    /// <summary>Высота «ручки» сверху панели — за неё панель перетаскивают на другой монитор/край.</summary>
+    /// <summary>Height of the "handle" at the top of the panel: drag it to move the panel to another display/edge.</summary>
     public const int HeaderLogical = 14;
 
     /// <summary>Height of the fixed footer at the bottom of the panel: two rows of buttons.</summary>
@@ -59,14 +59,14 @@ internal sealed class LayoutEngine
     const int GapLogical = 6;
     const int PaddingLogical = 8;
     const int MinPreviewHeightLogical = 48;
-    const double MaxPreviewHeightFactor = 1.6; // не выше 1.6 ширины (очень «портретные» окна)
+    const double MaxPreviewHeightFactor = 1.6; // no taller than 1.6× the width (very "portrait" windows)
 
     const int GroupHeaderLogical = 22;
 
     readonly List<LayoutItem> _result = [];
     readonly List<GroupHeaderLayout> _headers = [];
 
-    // Предвычисленные размеры на текущий DPI
+    // Sizes precomputed for the current DPI
     uint _dpi;
     int _header, _footer, _strip, _label, _gap, _padding, _minPreview, _groupHeader;
 
@@ -133,7 +133,7 @@ internal sealed class LayoutEngine
                 int previewHeight = Math.Clamp(
                     (int)Math.Round(width / aspect), _minPreview, (int)(width * MaxPreviewHeightFactor));
 
-                // Заголовок сверху, превью под ним
+                // Title on top, preview below it
                 bounds = new RECT { left = left, top = y, right = left + width, bottom = y + _label + previewHeight };
                 label = new RECT { left = left, top = y, right = left + width, bottom = y + _label };
                 preview = new RECT { left = left, top = y + _label, right = left + width, bottom = bounds.bottom };
@@ -161,9 +161,9 @@ internal sealed class LayoutEngine
     }
 
     /// <summary>
-    /// Вписывает прямоугольник с данным аспектом внутрь ячейки по центру.
-    /// DWM сам сохраняет аспект, но прижимает к левому верхнему углу —
-    /// поэтому точный rect считаем сами.
+    /// Fits a rectangle of the given aspect inside the cell, centred.
+    /// DWM keeps the aspect itself but pins it to the top-left corner,
+    /// so the exact rect is computed here.
     /// </summary>
     public static RECT FitRect(RECT cell, double aspect)
     {
@@ -184,7 +184,7 @@ internal sealed class LayoutEngine
         return new RECT { left = x, top = y, right = x + w, bottom = y + h };
     }
 
-    /// <summary>Квадратная зона крестика закрытия у правого края подписи.</summary>
+    /// <summary>Square close button zone at the right end of the label.</summary>
     public static RECT CloseRect(RECT label)
     {
         int size = label.bottom - label.top;

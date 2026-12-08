@@ -4,7 +4,7 @@ using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Montab.Core;
 
-/// <summary>Отслеживаемое окно верхнего уровня.</summary>
+/// <summary>A tracked top-level window.</summary>
 internal sealed class WindowItem
 {
     public required HWND Hwnd { get; init; }
@@ -15,10 +15,10 @@ internal sealed class WindowItem
     public HICON Icon;
     public bool OwnsIcon;
 
-    /// <summary>Монитор, на котором сейчас окно — определяет панель, где оно показано.</summary>
+    /// <summary>The display the window is on now: decides which panel shows it.</summary>
     public HMONITOR Monitor;
 
-    /// <summary>Свёрнуто системно — в ленте отображается полоской.</summary>
+    /// <summary>Minimized by the system: shown in the list as a strip.</summary>
     public bool IsMinimized;
 
     /// <summary>Shown as a live preview (right-click toggles); otherwise a compact row.</summary>
@@ -40,13 +40,13 @@ internal sealed class WindowItem
     /// </summary>
     public bool NoKeptImage;
 
-    /// <summary>Соотношение сторон клиентской области источника (w/h).</summary>
+    /// <summary>Aspect ratio of the source's client area (w/h).</summary>
     public double Aspect = 16.0 / 10.0;
 
-    /// <summary>Постоянный zoom превью (Ctrl+колесо), 1..5.</summary>
+    /// <summary>Persistent preview zoom (Ctrl+wheel), 1..5.</summary>
     public double Zoom = 1.0;
 
-    /// <summary>Нормализованный центр видимой области при zoom (Ctrl+движение мыши).</summary>
+    /// <summary>Normalized centre of the visible area when zoomed (Ctrl+mouse move).</summary>
     public double CenterX = 0.5;
     public double CenterY = 0.5;
 

@@ -6,30 +6,30 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Montab.App;
 
 /// <summary>
-/// Классическая связка «HWND → управляющий объект» через GWLP_USERDATA:
-/// указатель кладётся при WM_NCCREATE и освобождается при WM_NCDESTROY.
-/// Панелей и оверлеев теперь много, статический синглтон не годится.
+/// The classic "HWND → owning object" link through GWLP_USERDATA:
+/// the pointer is stored at WM_NCCREATE and released at WM_NCDESTROY.
+/// There are many panels and overlays now, so a static singleton won't do.
 /// </summary>
 internal static unsafe class WindowRef
 {
-    /// <summary>Значение lpParam для CreateWindowEx.</summary>
+    /// <summary>The lpParam value for CreateWindowEx.</summary>
     public static void* Pin(object target) => (void*)GCHandle.ToIntPtr(GCHandle.Alloc(target));
 
-    /// <summary>WM_NCCREATE: перенести переданный lpParam в GWLP_USERDATA окна.</summary>
+    /// <summary>WM_NCCREATE: move the passed lpParam into the window's GWLP_USERDATA.</summary>
     public static void Bind(HWND hwnd, LPARAM lParam)
     {
         var cs = (CREATESTRUCTW*)lParam.Value;
         PInvoke.SetWindowLongPtr(hwnd, WINDOW_LONG_PTR_INDEX.GWLP_USERDATA, (nint)cs->lpCreateParams);
     }
 
-    /// <summary>Объект окна или null, если оно ещё не привязано (сообщения до WM_NCCREATE).</summary>
+    /// <summary>The window's object, or null if not bound yet (messages before WM_NCCREATE).</summary>
     public static object? Get(HWND hwnd)
     {
         nint state = PInvoke.GetWindowLongPtr(hwnd, WINDOW_LONG_PTR_INDEX.GWLP_USERDATA);
         return state == 0 ? null : GCHandle.FromIntPtr(state).Target;
     }
 
-    /// <summary>WM_NCDESTROY: отпустить объект — окна уже нет.</summary>
+    /// <summary>WM_NCDESTROY: release the object; the window is gone.</summary>
     public static void Release(HWND hwnd)
     {
         nint state = PInvoke.GetWindowLongPtr(hwnd, WINDOW_LONG_PTR_INDEX.GWLP_USERDATA);

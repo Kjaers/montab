@@ -4,7 +4,7 @@ on:
   push:
     branches: [release]
 
-# По умолчанию только чтение; запись в релизы — лишь у job'а release
+# Read-only by default; only the release job may write releases
 permissions:
   contents: read
 
@@ -27,8 +27,8 @@ jobs:
           dotnet publish montab.csproj -c Release -r win-x64 -p:RestoreLockedMode=true
           Get-Item bin\Release\net11.0-windows\win-x64\publish\montab.exe
 
-      # Тег/релиз v<Version из csproj>. Существующий релиз не пересоздаётся —
-      # его описание (дописанное руками) сохраняется, exe перезаливается.
+      # Tag/release v<Version from csproj>. An existing release is not recreated:
+      # its (hand-edited) description is kept, and the exe is re-uploaded.
       - name: Create or update GitHub Release
         shell: pwsh
         env:

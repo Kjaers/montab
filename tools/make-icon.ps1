@@ -1,8 +1,8 @@
-# Собирает assets/montab.ico из геометрии assets/tray.svg.
-# В системе нет rsvg/inkscape/magick, поэтому те же примитивы рисуются через
-# System.Drawing: экран с большим окном слева и лентой из четырёх табов справа.
+# Builds assets/montab.ico from the geometry of assets/tray.svg.
+# There's no rsvg/inkscape/magick on the system, so the same primitives are drawn with
+# System.Drawing: a screen with a big window on the left and a strip of four tabs on the right.
 #
-# Запуск:  pwsh -File tools/make-icon.ps1
+# Run:  pwsh -File tools/make-icon.ps1
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -11,10 +11,10 @@ Add-Type -AssemblyName System.Drawing
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $root 'assets\montab.ico'
 
-$Body   = [System.Drawing.Color]::FromArgb(255, 0x1B, 0x1F, 0x24)  # корпус
-$Chrome = [System.Drawing.Color]::FromArgb(255, 0x9A, 0xA0, 0xA6)  # рамка и подставка
-$Accent = [System.Drawing.Color]::FromArgb(255, 0x3F, 0xA9, 0xF5)  # активное окно и таб
-$Idle   = [System.Drawing.Color]::FromArgb(255, 0x6B, 0x71, 0x76)  # прочие табы
+$Body   = [System.Drawing.Color]::FromArgb(255, 0x1B, 0x1F, 0x24)  # body
+$Chrome = [System.Drawing.Color]::FromArgb(255, 0x9A, 0xA0, 0xA6)  # frame and stand
+$Accent = [System.Drawing.Color]::FromArgb(255, 0x3F, 0xA9, 0xF5)  # active window and tab
+$Idle   = [System.Drawing.Color]::FromArgb(255, 0x6B, 0x71, 0x76)  # other tabs
 
 function New-RoundedPath([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
     $r = [Math]::Min($r, [Math]::Min($w, $h) / 2)
@@ -46,7 +46,7 @@ function New-IconBitmap([int]$size) {
         $brush.Dispose(); $path.Dispose()
     }
 
-    # Корпус монитора: заливка + рамка
+    # Monitor body: fill + frame
     $screen = New-RoundedPath (2 * $k) (3.5 * $k) (28 * $k) (21 * $k) (2.6 * $k)
     $brush = New-Object System.Drawing.SolidBrush($Body)
     $g.FillPath($brush, $screen)
@@ -54,11 +54,11 @@ function New-IconBitmap([int]$size) {
     $g.DrawPath($pen, $screen)
     $brush.Dispose(); $pen.Dispose(); $screen.Dispose()
 
-    # Подставка
+    # Stand
     & $fill $Chrome 13.4 24.5 5.2 2.6 0
     & $fill $Chrome 9.4 26.6 13.2 2.0 1.0
 
-    # Активное окно и лента превью (второй таб — активный)
+    # Active window and preview strip (the second tab is active)
     & $fill $Accent 5.0 6.4 13.4 15.2 1.2
     & $fill $Idle   20.2 6.4  6.6 3.0 0.9
     & $fill $Accent 20.2 10.4 6.6 3.0 0.9
@@ -69,8 +69,8 @@ function New-IconBitmap([int]$size) {
     return $bmp
 }
 
-# Палитра кадра: четыре цвета рисунка, полупрозрачная рамка для сглаженного
-# внешнего края и смесь корпуса с акцентом для края окна. 8 цветов — 4 бита на пиксель.
+# Frame palette: the drawing's four colours, a translucent frame colour for the anti-aliased
+# outer edge, and a blend of body and accent for the window edge. 8 colours: 4 bits per pixel.
 $Palette = @(
     [System.Drawing.Color]::FromArgb(0, $Chrome),
     $Body, $Chrome, $Accent, $Idle,
@@ -104,8 +104,8 @@ function Write-PngChunk([System.IO.Stream]$stream, [string]$type, [byte[]]$data)
     $stream.Write($sum, 0, 4)
 }
 
-# Индекс ближайшего цвета палитры; сравнение в premultiplied-координатах,
-# чтобы прозрачные пиксели не тянулись к цвету по «невидимому» RGB.
+# Index of the nearest palette colour; compared in premultiplied coordinates,
+# so transparent pixels aren't pulled towards a colour by their "invisible" RGB.
 function Get-PaletteIndex([System.Drawing.Color]$c) {
     $best = 0; $bestDist = [int]::MaxValue
     for ($i = 0; $i -lt $Palette.Count; $i++) {
@@ -120,12 +120,12 @@ function Get-PaletteIndex([System.Drawing.Color]$c) {
     return $best
 }
 
-# Кадр ICO: палитровый PNG (4 бита на пиксель + tRNS). Windows читает PNG-кадры
-# с Vista; палитровый вариант проверен на Windows 11.
+# ICO frame: a palette PNG (4 bits per pixel + tRNS). Windows reads PNG frames
+# since Vista; the palette variant is verified on Windows 11.
 function Get-FrameBytes([System.Drawing.Bitmap]$bmp) {
     $w = $bmp.Width; $h = $bmp.Height
     $rowBytes = [int][Math]::Ceiling($w / 2.0)
-    $raw = New-Object byte[] (($rowBytes + 1) * $h)   # +1: байт фильтра (0) в начале строки
+    $raw = New-Object byte[] (($rowBytes + 1) * $h)   # +1: filter byte (0) at the start of each row
     for ($y = 0; $y -lt $h; $y++) {
         $row = $y * ($rowBytes + 1) + 1
         for ($x = 0; $x -lt $w; $x++) {
@@ -141,7 +141,7 @@ function Get-FrameBytes([System.Drawing.Bitmap]$bmp) {
     $zlib.Write($raw, 0, $raw.Length)
     $zlib.Dispose()
 
-    $header = (Get-BigEndian $w) + (Get-BigEndian $h) + [byte[]]@(4, 3, 0, 0, 0)   # 4 бита, тип 3 (палитра)
+    $header = (Get-BigEndian $w) + (Get-BigEndian $h) + [byte[]]@(4, 3, 0, 0, 0)   # 4 bits, type 3 (palette)
     $plte = [byte[]]($Palette | ForEach-Object { $_.R; $_.G; $_.B })
     $trns = [byte[]]($Palette | ForEach-Object { $_.A })
 
@@ -153,10 +153,10 @@ function Get-FrameBytes([System.Drawing.Bitmap]$bmp) {
     Write-PngChunk $png 'tRNS' $trns
     Write-PngChunk $png 'IDAT' $packed.ToArray()
     Write-PngChunk $png 'IEND' ([byte[]]@())
-    return , $png.ToArray()   # запятая: иначе конвейер развернёт массив в Object[]
+    return , $png.ToArray()   # the comma: otherwise the pipeline unrolls the array into Object[]
 }
 
-# 64 и 128 px не нужны: Windows уменьшает их из 256
+# 64 and 128 px aren't needed: Windows scales them down from 256
 $sizes = @(16, 20, 24, 32, 48, 256)
 $frames = @()
 foreach ($size in $sizes) {

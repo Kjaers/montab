@@ -11,14 +11,14 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Montab.UI;
 
 /// <summary>
-/// Полупрозрачный оверлей-скроллбар для трекпадов (клик-драг вместо колеса).
-/// Отдельное layered owned-popup-окно: DWM компонует превью поверх окна панели
-/// (включая её child-окна), а owned-окно в z-order всегда выше владельца —
-/// значит, и выше всех превью. Per-pixel alpha (UpdateLayeredWindow): трек —
-/// едва заметное чёрное затемнение, бегунок — плотный тёмный; серой «вуали»
-/// поверх превью нет. Показывается, только когда лента переполнена и курсор
-/// над панелью. Зона крестиков «дырявая» (HTTRANSPARENT) — клик по ✕ проходит
-/// сквозь скроллбар в панель.
+/// A translucent overlay scrollbar for trackpads (click-drag instead of the wheel).
+/// A separate layered owned popup window: DWM composites the previews over the panel
+/// window (including its child windows), and an owned window is always above its owner
+/// in z-order, so above every preview too. Per-pixel alpha (UpdateLayeredWindow): the track
+/// is a barely visible black shade, the thumb a solid dark one; there's no grey "veil"
+/// over the previews. Shown only when the list overflows and the pointer is over
+/// the panel. The close button zone is "holey" (HTTRANSPARENT): a click on ✕ goes
+/// through the scrollbar to the panel.
 /// </summary>
 internal sealed unsafe class ScrollBarWindow
 {
@@ -26,18 +26,18 @@ internal sealed unsafe class ScrollBarWindow
     const int WidthLogical = 14;
     const int MinThumbLogical = 24;
 
-    // Классический полупрозрачный серый бегунок; «серость» сокращена точечно:
-    // трек почти прозрачен (вуаль на всю высоту и была главной грязью),
-    // тело бегунка — умеренная альфа, тёмная кайма держит контур на светлом.
+    // A classic translucent grey thumb, with the "greyness" cut back where it mattered:
+    // the track is nearly transparent (a full-height veil was the main source of muddiness),
+    // the thumb body has moderate alpha, and a dark rim keeps the outline on light content.
     static readonly uint TrackPixel = Premultiply(36, 30);
-    // Тело тёмное и прозрачное (начинали с 150/200, затем 110/150 — выглядело
-    // грязно): при почти помещающейся ленте бегунок занимает почти всю полосу
-    // и не должен ложиться на превью серой вуалью.
+    // The body is dark and transparent (it started at 150/200, then 110/150, which looked
+    // muddy): when the list almost fits, the thumb fills nearly the whole bar
+    // and must not lie over the previews as a grey veil.
     static readonly uint ThumbBodyPixel = Premultiply(80, 110);
     static readonly uint ThumbBodyDragPixel = Premultiply(120, 140);
-    static readonly uint ThumbBorderPixel = Premultiply(90, 55); // мягкий контур, без резкого контраста
+    static readonly uint ThumbBorderPixel = Premultiply(90, 55); // soft outline, no harsh contrast
 
-    /// <summary>Premultiplied-пиксель серого цвета: value × alpha в каждом канале.</summary>
+    /// <summary>A premultiplied grey pixel: value × alpha in every channel.</summary>
     static uint Premultiply(byte alpha, byte value)
     {
         uint c = (uint)(value * alpha / 255);
@@ -54,9 +54,9 @@ internal sealed unsafe class ScrollBarWindow
     int _width, _height;
     bool _visible;
     bool _dragging;
-    int _dragAnchor; // расстояние от точки захвата до верха бегунка
+    int _dragAnchor; // distance from the grab point to the top of the thumb
 
-    // Кешированная 32bpp-поверхность для UpdateLayeredWindow
+    // Cached 32bpp surface for UpdateLayeredWindow
     HDC _dibDc;
     HBITMAP _dib;
     HGDIOBJ _dibOld;
@@ -83,21 +83,21 @@ internal sealed unsafe class ScrollBarWindow
             s_classRegistered = true;
         }
 
-        // Owner (не parent): owned-окно всегда над владельцем в z-order
+        // Owner (not parent): an owned window is always above its owner in z-order
         _hwnd = PInvoke.CreateWindowEx(
             WINDOW_EX_STYLE.WS_EX_LAYERED | WINDOW_EX_STYLE.WS_EX_NOACTIVATE | WINDOW_EX_STYLE.WS_EX_TOOLWINDOW,
             ClassName, null, WINDOW_STYLE.WS_POPUP,
             0, 0, 0, 0, owner, default, hInstance, WindowRef.Pin(this));
     }
 
-    /// <summary>Уничтожается вместе с панелью-владельцем; поверхность освобождает WM_DESTROY.</summary>
+    /// <summary>Destroyed along with the owning panel; WM_DESTROY frees the surface.</summary>
     public void Destroy()
     {
         if (_hwnd != default)
             PInvoke.DestroyWindow(_hwnd);
     }
 
-    /// <summary>Полоса у внешнего края панели (экранные координаты), от «ручки» до футера.</summary>
+    /// <summary>A strip at the panel's outer edge (screen coordinates), from the "handle" to the footer.</summary>
     public void Layout(RECT panelScreen, uint dpi, bool dockRight, int topOffset, int bottomOffset)
     {
         _width = LayoutEngine.Scale(WidthLogical, dpi);
@@ -111,7 +111,7 @@ internal sealed unsafe class ScrollBarWindow
             Redraw();
     }
 
-    /// <summary>Синхронизация с лентой; вызывается панелью после пересчёта раскладки.</summary>
+    /// <summary>Sync with the list; the panel calls it after each layout pass.</summary>
     public void Update(int totalHeight, int viewportHeight, int scrollOffset, bool pointerNearby)
     {
         bool changed = totalHeight != _totalHeight || viewportHeight != _viewportHeight || scrollOffset != _scrollOffset;
@@ -173,7 +173,7 @@ internal sealed unsafe class ScrollBarWindow
 
             case PInvoke.WM_NCHITTEST:
             {
-                // Клик по крестику закрытия проходит сквозь скроллбар в панель
+                // A click on a close button goes through the scrollbar to the panel
                 var pt = new System.Drawing.Point((short)(lParam.Value & 0xFFFF), (short)((lParam.Value >> 16) & 0xFFFF));
                 PInvoke.ScreenToClient(_panel.Handle, ref pt);
                 if (_panel.IsOverCloseButton(pt.X, pt.Y))
@@ -188,7 +188,7 @@ internal sealed unsafe class ScrollBarWindow
             {
                 int y = (short)((lParam.Value >> 16) & 0xFFFF);
                 var (thumbTop, thumbHeight) = ThumbMetrics();
-                // По бегунку — тащим от точки захвата; по треку — телепорт центром
+                // On the thumb: drag from the grab point; on the track: jump, centred
                 _dragAnchor = (y >= thumbTop && y < thumbTop + thumbHeight) ? y - thumbTop : thumbHeight / 2;
                 _dragging = true;
                 PInvoke.SetCapture(hwnd);
@@ -206,7 +206,7 @@ internal sealed unsafe class ScrollBarWindow
                     DragTo(y, thumbHeight);
                 }
                 _panel.PointerSeen();
-                // Иначе не узнаем, что мышь ушла со скроллбара за пределы панели
+                // Otherwise we'd never learn the mouse left the scrollbar beyond the panel
                 var tme = new TRACKMOUSEEVENT
                 {
                     cbSize = (uint)sizeof(TRACKMOUSEEVENT),
@@ -229,7 +229,7 @@ internal sealed unsafe class ScrollBarWindow
                     if (msg == PInvoke.WM_LBUTTONUP)
                         PInvoke.ReleaseCapture();
                     Redraw();
-                    _panel.PointerMaybeGone(); // курсор мог уйти с панели во время драга
+                    _panel.PointerMaybeGone(); // the pointer may have left the panel during the drag
                 }
                 return new LRESULT(0);
         }
@@ -256,7 +256,7 @@ internal sealed unsafe class ScrollBarWindow
         return (top, height);
     }
 
-    /// <summary>Перерисовка per-pixel-alpha поверхности и подача её в композитор.</summary>
+    /// <summary>Redraw the per-pixel-alpha surface and hand it to the compositor.</summary>
     void Redraw()
     {
         if (_width <= 0 || _height <= 0)
@@ -265,7 +265,7 @@ internal sealed unsafe class ScrollBarWindow
 
         uint bodyPixel = _dragging ? ThumbBodyDragPixel : ThumbBodyPixel;
         var (thumbTop, thumbHeight) = ThumbMetrics();
-        int border = Math.Max(1, _width / 12); // тёмная кайма бегунка
+        int border = Math.Max(1, _width / 12); // the thumb's dark rim
         int thumbBottom = Math.Min(thumbTop + thumbHeight, _height);
 
         uint* px = _bits;

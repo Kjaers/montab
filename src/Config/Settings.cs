@@ -10,10 +10,10 @@ internal enum DockEdge
     Right,
 }
 
-/// <summary>Панель одного монитора: сторона, ширина, показывать ли её вообще.</summary>
+/// <summary>The panel of one display: side, width, whether to show it at all.</summary>
 internal sealed class MonitorSettings
 {
-    /// <summary>Имя устройства из MONITORINFOEXW (\\.\DISPLAY1) — ключ настроек.</summary>
+    /// <summary>Device name from MONITORINFOEXW (\\.\DISPLAY1): the settings key.</summary>
     public string Device { get; set; } = "";
 
     public DockEdge Edge { get; set; } = DockEdge.Right;
@@ -74,14 +74,14 @@ internal sealed class Settings
 {
     public const double DefaultWidthPercent = 10;
     public const double MinWidthPercent = 3;
-    // До половины экрана: на вертикальных мониторах широкую панель реально используют
+    // Up to half the screen: on portrait displays a wide panel is genuinely used
     public const double MaxWidthPercent = 50;
 
-    /// <summary>Панели по мониторам; запись для монитора заводится при первом его появлении.</summary>
+    /// <summary>Panels per display; a display's entry is created when it first appears.</summary>
     public List<MonitorSettings> Monitors { get; set; } = [];
 
-    // Поля панели-одиночки (версии до мультимонитора): читаются из старого
-    // файла настроек и служат значениями по умолчанию для новых мониторов.
+    // Fields of the single panel (versions before multi-monitor): read from an old
+    // settings file and used as defaults for new displays.
     public DockEdge Edge { get; set; } = DockEdge.Right;
     public double WidthPercent { get; set; } = DefaultWidthPercent;
 
@@ -168,7 +168,7 @@ internal sealed class Settings
             Groups.Add(new GroupSettings { Name = "Ungrouped", IsUngrouped = true });
     }
 
-    /// <summary>Настройки монитора; отсутствующие заводятся на лету по образцу первой панели.</summary>
+    /// <summary>A display's settings; missing ones are created on the fly, modelled on the first panel.</summary>
     public MonitorSettings For(string device)
     {
         foreach (var mon in Monitors)
@@ -177,7 +177,7 @@ internal sealed class Settings
                 return mon;
         }
 
-        // Новый монитор наследует геометрию уже настроенной панели, а не голый дефолт
+        // A new display inherits the geometry of an already configured panel, not a bare default
         var template = Monitors.Count > 0 ? Monitors[0] : null;
         var created = new MonitorSettings
         {
@@ -192,7 +192,7 @@ internal sealed class Settings
     const string FolderName = "\\montab";
     const string FileName = "\\settings.json";
 
-    /// <summary>Папка настроек в %APPDATA%; null — система не отдала путь к профилю.</summary>
+    /// <summary>Settings folder in %APPDATA%; null: the system didn't give the profile path.</summary>
     static unsafe string? Dir
     {
         get
@@ -308,11 +308,11 @@ internal sealed class Settings
         return true;
     }
 
-    // Формат файла — тот же, что писал System.Text.Json (отступ 2 пробела, enum
-    // строкой): файлы прежних версий читаются, новые читаются прежними версиями.
-    // Отличие одно: дробные числа пишутся с точностью до шести знаков.
+    // The file format is the one System.Text.Json wrote (2-space indent, enums
+    // as strings): files from earlier versions are read, and earlier versions read new ones.
+    // One difference: fractional numbers are written with up to six decimals.
 
-    /// <summary>Разбор settings.json; неизвестные поля пропускаются, ошибка формата — FormatException.</summary>
+    /// <summary>Parses settings.json; unknown fields are skipped, a format error is a FormatException.</summary>
     internal static Settings Parse(ReadOnlySpan<char> text)
     {
         var json = new JsonReader(text);

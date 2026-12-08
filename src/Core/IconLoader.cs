@@ -12,8 +12,8 @@ internal static unsafe class IconLoader
     const uint IconSmall2 = 2;
 
     /// <summary>
-    /// Иконка окна: WM_GETICON (с таймаутом — окно может висеть) → иконка класса →
-    /// иконка exe процесса. owned=true только для извлечённой из exe (её надо DestroyIcon).
+    /// A window's icon: WM_GETICON (with a timeout: the window may be hung) → class icon →
+    /// the process exe's icon. owned=true only for one extracted from the exe (it needs DestroyIcon).
     /// </summary>
     public static HICON GetWindowIcon(HWND hwnd, out bool owned)
     {

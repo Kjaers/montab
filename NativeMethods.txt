@@ -109,9 +109,6 @@ GetWindow
 keybd_event
 GetKeyState
 
-// localization
-GetUserDefaultUILanguage
-
 // interaction timers & double click
 SetTimer
 KillTimer
@@ -253,12 +250,10 @@ DeleteFileW
 FlushFileBuffers
 MoveFileExW
 
-// footer launch buttons: new browser / File Explorer window, moved to the panel's screen
+// footer launch buttons: new browser / File Explorer window
 AssocQueryStringW
 ShellExecuteW
 AllowSetForegroundWindow
-SetWindowPlacement
-IsZoomed
 
 // clock in the auto-hide taskbar strip (user locale formatting)
 GetTimeFormatEx

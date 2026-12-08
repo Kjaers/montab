@@ -3,9 +3,9 @@ using System.Text;
 namespace Montab.Config;
 
 /// <summary>
-/// Последовательный разбор JSON-текста без промежуточного дерева: вызывающий сам
-/// идёт по структуре и читает значения ожидаемого типа. Любое нарушение формата —
-/// FormatException. Заменяет System.Text.Json, который весил ~15% exe.
+/// Sequential parsing of JSON text with no intermediate tree: the caller walks
+/// the structure itself and reads values of the expected type. Any format violation is a
+/// FormatException. Replaces System.Text.Json, which took ~15% of the exe.
 /// </summary>
 internal ref struct JsonReader
 {
@@ -18,7 +18,7 @@ internal ref struct JsonReader
         _pos = 0;
     }
 
-    /// <summary>Следующий значащий символ без сдвига; '\0' — текст кончился.</summary>
+    /// <summary>Next significant character without advancing; '\0': the text has ended.</summary>
     char Peek()
     {
         while (_pos < _text.Length && _text[_pos] is ' ' or '\t' or '\r' or '\n')
@@ -41,8 +41,8 @@ internal ref struct JsonReader
     }
 
     /// <summary>
-    /// Шаг по элементам объекта или массива: false — встретилась закрывающая скобка
-    /// <paramref name="close"/> (она уже прочитана), true — дальше идёт очередной элемент.
+    /// Step through the items of an object or array: false means the closing bracket
+    /// <paramref name="close"/> was met (and already read), true means another item follows.
     /// </summary>
     public bool NextElement(char close, ref bool first)
     {
@@ -76,7 +76,7 @@ internal ref struct JsonReader
             throw new FormatException();
         if (rest[end] == '"')
         {
-            // Обычный случай: экранирования нет, строка — готовый срез
+            // The usual case: no escapes, the string is a ready-made slice
             _pos += end + 1;
             return new string(rest[..end]);
         }
@@ -133,12 +133,12 @@ internal ref struct JsonReader
     }
 
     /// <summary>
-    /// Десятичное число по грамматике JSON. До 15 значащих цифр результат тот же,
-    /// что у double.Parse; на более длинных записях возможно расхождение в последних битах.
+    /// A decimal number per the JSON grammar. Up to 15 significant digits the result is the same
+    /// as double.Parse; longer numbers may differ in the last bits.
     /// </summary>
     public double ReadNumber()
     {
-        // Мантисса копится, пока следующая цифра гарантированно помещается в ulong
+        // The mantissa accumulates while the next digit is sure to fit in a ulong
         const ulong MantissaLimit = (ulong.MaxValue - 9) / 10;
 
         bool negative = TryConsume('-');
@@ -182,7 +182,7 @@ internal ref struct JsonReader
             digits = 0;
             for (; _pos < _text.Length && _text[_pos] is >= '0' and <= '9'; _pos++, digits++)
             {
-                // Дальше 10^±400 double всё равно не различает — порядок не накапливаем
+                // Beyond 10^±400 a double can't tell the difference anyway: stop accumulating the exponent
                 if (exponent < 1000)
                     exponent = exponent * 10 + (_text[_pos] - '0');
             }
@@ -216,8 +216,8 @@ internal ref struct JsonReader
     }
 
     /// <summary>
-    /// Пропуск значения любого типа (неизвестное поле). Без рекурсии — глубина
-    /// вложенности файла не должна упираться в стек.
+    /// Skip a value of any type (an unknown field). No recursion: the file's nesting
+    /// depth must not run into the stack.
     /// </summary>
     public void SkipValue()
     {
@@ -244,7 +244,7 @@ internal ref struct JsonReader
                 case ',' or ':' or '\0':
                     throw new FormatException();
                 default:
-                    // Литерал: число, true, false, null
+                    // A literal: number, true, false, null
                     while (_pos < _text.Length
                         && _text[_pos] is not (' ' or '\t' or '\r' or '\n' or ',' or ':' or '{' or '}' or '[' or ']' or '"'))
                         _pos++;
@@ -259,7 +259,7 @@ internal ref struct JsonReader
 
 internal static class JsonWriter
 {
-    /// <summary>Строка в кавычках с экранированием по правилам JSON.</summary>
+    /// <summary>A quoted string, escaped by the JSON rules.</summary>
     public static void AppendString(StringBuilder sb, string value)
     {
         sb.Append('"');
@@ -275,7 +275,7 @@ internal static class JsonWriter
         sb.Append('"');
     }
 
-    /// <summary>Число с фиксированной точностью: до шести знаков после запятой, без хвостовых нулей.</summary>
+    /// <summary>A number with fixed precision: up to six decimals, no trailing zeros.</summary>
     public static void AppendNumber(StringBuilder sb, double value)
     {
         const int Decimals = 6;

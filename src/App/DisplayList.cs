@@ -6,7 +6,7 @@ using Windows.Win32.Graphics.Gdi;
 
 namespace Montab.App;
 
-/// <summary>Монитор системы на момент перечисления.</summary>
+/// <summary>A display of the system at the time of enumeration.</summary>
 internal readonly struct DisplayInfo(HMONITOR handle, string device, RECT rect, bool primary)
 {
     public readonly HMONITOR Handle = handle;
@@ -18,7 +18,7 @@ internal readonly struct DisplayInfo(HMONITOR handle, string device, RECT rect, 
     public int Height => Rect.bottom - Rect.top;
 }
 
-/// <summary>Перечисление мониторов: EnumDisplayMonitors + MONITORINFOEXW.</summary>
+/// <summary>Display enumeration: EnumDisplayMonitors + MONITORINFOEXW.</summary>
 internal static unsafe class DisplayList
 {
     static readonly List<HMONITOR> s_scratch = [];
@@ -30,7 +30,7 @@ internal static unsafe class DisplayList
         return true;
     }
 
-    /// <summary>Заполняет список мониторами слева направо (порядок пунктов меню).</summary>
+    /// <summary>Fills the list with displays from left to right (the menu order).</summary>
     public static void Enumerate(List<DisplayInfo> result)
     {
         s_scratch.Clear();

@@ -1,4 +1,4 @@
-# Переносы строк — одинаково во всех редакторах (в паре с .gitattributes).
+# Line endings: the same in every editor (paired with .gitattributes).
 root = true
 
 [*]

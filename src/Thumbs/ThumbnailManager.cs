@@ -8,9 +8,9 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Montab.Thumbs;
 
 /// <summary>
-/// Владеет DWM-миниатюрами: регистрирует для видимых живых тайлов, снимает
-/// с регистрации для полосок и ушедших за viewport (виртуализация — вне
-/// экрана превью не стоит ничего). Один Sync после каждого пересчёта layout.
+/// Owns the DWM thumbnails: registers them for visible live tiles, unregisters
+/// them for strips and those scrolled out of the viewport (virtualization: off
+/// screen a preview costs nothing). One Sync after every layout pass.
 /// </summary>
 internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
 {
@@ -22,10 +22,10 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
     struct ThumbState
     {
         public nint Thumb;
-        public bool CustomSource; // выставлен rcSource (zoom>1)
+        public bool CustomSource; // rcSource is set (zoom>1)
     }
 
-    /// <summary>Затенение превью активного окна (255 = непрозрачно).</summary>
+    /// <summary>Dimming of the active window's preview (255 = opaque).</summary>
     const byte ActiveOpacity = 110;
 
     /// <param name="viewport">
@@ -51,7 +51,7 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
             int visibleTop = Math.Max(dest.top, viewport.top);
             int visibleBottom = Math.Min(dest.bottom, viewport.bottom);
             if (visibleBottom <= visibleTop)
-                continue; // вне viewport — поток не нужен
+                continue; // outside the viewport: no stream needed
             bool clipped = visibleTop > dest.top || visibleBottom < dest.bottom;
 
             HWND source = li.Window.Hwnd;
@@ -61,8 +61,8 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
 
             if (_thumbs.TryGetValue(source, out var state) && state.CustomSource && !wantCustomSource)
             {
-                // Сбросить rcSource нельзя (флаги DWM только добавляют) — пересоздаём
-                // миниатюру, чтобы DWM снова сам отслеживал размер окна-источника.
+                // rcSource can't be reset (DWM flags only add), so the thumbnail is
+                // recreated for DWM to track the source window's size by itself again.
                 PInvoke.DwmUnregisterThumbnail(state.Thumb);
                 _thumbs.Remove(source);
                 state = default;
@@ -130,9 +130,9 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
 
             var props = new DWM_THUMBNAIL_PROPERTIES
             {
-                // rcSource задаём только при zoom>1: у окна в переходной геометрии
-                // (разворачивание из свёрнутого) GetClientRect даёт «иконик»-полосу,
-                // и приколоченный rcSource показывал бы её до следующего события.
+                // rcSource is set only when zoom>1: for a window in transitional geometry
+                // (restoring from minimized) GetClientRect gives the "iconic" strip,
+                // and a pinned rcSource would show it until the next event.
                 dwFlags = PInvoke.DWM_TNP_RECTDESTINATION | PInvoke.DWM_TNP_VISIBLE |
                           PInvoke.DWM_TNP_OPACITY | PInvoke.DWM_TNP_SOURCECLIENTAREAONLY |
                           (wantCustomSource ? PInvoke.DWM_TNP_RECTSOURCE : 0),
@@ -152,7 +152,7 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
             }
         }
 
-        // Всё, что больше не нужно (полоска, за экраном, окно закрыто) — снять.
+        // Everything no longer needed (a strip, off screen, window closed): unregister.
         _stale.Clear();
         foreach (var (hwnd, state) in _thumbs)
         {
@@ -186,8 +186,8 @@ internal sealed unsafe class ThumbnailManager(HWND panel) : IDisposable
     }
 
     /// <summary>
-    /// Видимая область источника: всё окно при zoom=1, иначе фрагмент 1/zoom
-    /// вокруг нормализованного центра (Ctrl+zoom или временный hold-zoom).
+    /// The visible area of the source: the whole window at zoom=1, otherwise a 1/zoom piece
+    /// around the normalized centre (Ctrl+zoom or the temporary hold zoom).
     /// </summary>
     static RECT ComputeSourceRect(WindowItem item, int sw, int sh)
     {

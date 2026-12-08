@@ -11,9 +11,9 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Montab.Core;
 
 /// <summary>
-/// Ведёт список окон верхнего уровня без поллинга: стартовый EnumWindows
-/// с alt-tab-фильтром, дальше только WinEvent-хуки (out-of-context —
-/// колбэки приходят в наш поток через message loop).
+/// Keeps the list of top-level windows without polling: an initial EnumWindows
+/// with the alt-tab filter, then only WinEvent hooks (out-of-context: the
+/// callbacks arrive on our thread through the message loop).
 /// </summary>
 internal sealed unsafe class WindowTracker : IDisposable
 {
@@ -38,14 +38,11 @@ internal sealed unsafe class WindowTracker : IDisposable
         Changed?.Invoke();
     }
 
-    /// <summary>Что-то в списке/состоянии изменилось — нужен relayout+repaint.</summary>
+    /// <summary>Something in the list or its state changed: relayout and repaint needed.</summary>
     public event Action? Changed;
 
-    /// <summary>Сменилось foreground-окно (для истории переключений).</summary>
+    /// <summary>The foreground window changed (for the switch history).</summary>
     public event Action<HWND>? ForegroundChanged;
-
-    /// <summary>A window appeared after start (not the ones found at startup).</summary>
-    public event Action<WindowItem>? Added;
 
     public void Start()
     {
@@ -53,18 +50,18 @@ internal sealed unsafe class WindowTracker : IDisposable
 
         Hook(PInvoke.EVENT_SYSTEM_FOREGROUND, PInvoke.EVENT_SYSTEM_FOREGROUND);
         Hook(PInvoke.EVENT_SYSTEM_MINIMIZESTART, PInvoke.EVENT_SYSTEM_MINIMIZEEND);
-        // 0x8001..0x8003: DESTROY, SHOW, HIDE одним диапазоном
+        // 0x8001..0x8003: DESTROY, SHOW, HIDE as one range
         Hook(PInvoke.EVENT_OBJECT_DESTROY, PInvoke.EVENT_OBJECT_HIDE);
         Hook(PInvoke.EVENT_OBJECT_NAMECHANGE, PInvoke.EVENT_OBJECT_NAMECHANGE);
-        // 0x8017..0x8018: CLOAKED, UNCLOAKED (UWP, виртуальные рабочие столы)
+        // 0x8017..0x8018: CLOAKED, UNCLOAKED (UWP, virtual desktops)
         Hook(PInvoke.EVENT_OBJECT_CLOAKED, PInvoke.EVENT_OBJECT_UNCLOAKED);
-        // Ресайз источника меняет аспект тайла
+        // Resizing the source changes the tile's aspect
         Hook(PInvoke.EVENT_OBJECT_LOCATIONCHANGE, PInvoke.EVENT_OBJECT_LOCATIONCHANGE);
 
         s_enumScratch.Clear();
         PInvoke.EnumWindows(&EnumWindowsProc, default);
-        // EnumWindows идёт сверху z-order («новые сверху»); лента двухсекционная:
-        // живые превью вверху, свёрнутые полоски внизу.
+        // EnumWindows goes from the top of the z-order ("newest first"); the list has two sections:
+        // live previews on top, minimized strips below.
         var strips = new List<WindowItem>();
         foreach (var hwnd in s_enumScratch)
         {
@@ -116,15 +113,15 @@ internal sealed unsafe class WindowTracker : IDisposable
 
     void OnWinEvent(uint ev, HWND hwnd, int idObject, int idChild)
     {
-        // Только сами окна (OBJID_WINDOW == 0), не дочерние объекты accessibility.
+        // Only the windows themselves (OBJID_WINDOW == 0), not child accessibility objects.
         if (idObject != 0 || idChild != 0 || hwnd == default)
             return;
 
         switch (ev)
         {
             case PInvoke.EVENT_SYSTEM_FOREGROUND:
-                // DeleteTab обычно зовут уже после показа окна, а события на это нет —
-                // перепроверяем, когда окно выходит на передний план.
+                // DeleteTab is usually called after the window is shown, and there's no event for it:
+                // check again when the window comes to the foreground.
                 if (_byHwnd.ContainsKey(hwnd) && IsTaskbarDeleted(hwnd))
                     Remove(hwnd);
                 if (ForegroundWindow != hwnd)
@@ -152,8 +149,8 @@ internal sealed unsafe class WindowTracker : IDisposable
                 }
                 else
                 {
-                    // Многие приложения ставят заголовок уже после показа окна —
-                    // только теперь оно проходит фильтр.
+                    // Many apps set the title only after showing the window:
+                    // only now does it pass the filter.
                     TryAdd(hwnd);
                 }
                 break;
@@ -175,7 +172,7 @@ internal sealed unsafe class WindowTracker : IDisposable
             case PInvoke.EVENT_OBJECT_LOCATIONCHANGE:
                 if (_byHwnd.TryGetValue(hwnd, out var moved) && !moved.IsMinimized)
                 {
-                    // Перетаскивание окна между мониторами переносит его тайл в другую панель
+                    // Dragging a window to another display moves its tile to the other panel
                     bool dirty = UpdateAspect(moved);
                     dirty |= UpdateMonitor(moved);
                     if (dirty)
@@ -185,7 +182,7 @@ internal sealed unsafe class WindowTracker : IDisposable
         }
     }
 
-    /// <summary>Ручное перемещение элемента (drag-reorder).</summary>
+    /// <summary>Moving an item by hand (drag-reorder).</summary>
     public void Move(WindowItem item, int newIndex)
     {
         int oldIndex = _items.IndexOf(item);
@@ -208,14 +205,13 @@ internal sealed unsafe class WindowTracker : IDisposable
             return;
 
         var item = CreateItem(hwnd);
-        // Новые живые — сверху; новые свёрнутые — первыми среди полосок
+        // New live windows go on top; new minimized ones first among the strips
         _items.Insert(item.IsMinimized ? StripBoundary() : 0, item);
         _byHwnd[hwnd] = item;
-        Added?.Invoke(item);
         Changed?.Invoke();
     }
 
-    /// <summary>Индекс первой полоски — граница секций «живые/свёрнутые».</summary>
+    /// <summary>Index of the first strip: the boundary between the live and minimized sections.</summary>
     int StripBoundary()
     {
         for (int i = 0; i < _items.Count; i++)
@@ -246,7 +242,7 @@ internal sealed unsafe class WindowTracker : IDisposable
             item.MinimizedExpanded = false; // a peek at a minimized window lasts until it changes state
             if (!minimized)
             {
-                UpdateAspect(item); // к MINIMIZEEND окно уже в финальной геометрии
+                UpdateAspect(item); // by MINIMIZEEND the window is already in its final geometry
                 UpdateMonitor(item);
             }
             // The row keeps its place: an order arranged by dragging survives minimize/restore
@@ -254,7 +250,7 @@ internal sealed unsafe class WindowTracker : IDisposable
         }
     }
 
-    /// <summary>Пересчёт мониторов всех окон — после смены конфигурации дисплеев.</summary>
+    /// <summary>Recompute every window's display: after a display configuration change.</summary>
     public void RefreshMonitors()
     {
         bool dirty = false;
@@ -282,7 +278,7 @@ internal sealed unsafe class WindowTracker : IDisposable
         return item;
     }
 
-    /// <summary>true — окно переехало на другой монитор.</summary>
+    /// <summary>true: the window moved to another display.</summary>
     static bool UpdateMonitor(WindowItem item)
     {
         var monitor = MonitorOf(item.Hwnd);
@@ -294,8 +290,8 @@ internal sealed unsafe class WindowTracker : IDisposable
 
     static HMONITOR MonitorOf(HWND hwnd)
     {
-        // Свёрнутое окно физически уезжает в (-32000,-32000): его монитор —
-        // тот, где окно развернётся обратно (rcNormalPosition).
+        // A minimized window physically moves to (-32000,-32000): its display is
+        // the one it will be restored on (rcNormalPosition).
         if (PInvoke.IsIconic(hwnd))
         {
             var placement = new WINDOWPLACEMENT { length = (uint)sizeof(WINDOWPLACEMENT) };
@@ -306,10 +302,10 @@ internal sealed unsafe class WindowTracker : IDisposable
         return PInvoke.MonitorFromWindow(hwnd, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST);
     }
 
-    /// <summary>true — аспект источника ощутимо изменился.</summary>
+    /// <summary>true: the source's aspect changed noticeably.</summary>
     static bool UpdateAspect(WindowItem item)
     {
-        // У свёрнутого окна клиентская область — «иконик»-полоса ~160×28
+        // A minimized window's client area is the ~160×28 "iconic" strip
         if (PInvoke.IsIconic(item.Hwnd))
             return false;
         if (!PInvoke.GetClientRect(item.Hwnd, out RECT rc))
@@ -319,7 +315,7 @@ internal sealed unsafe class WindowTracker : IDisposable
             return false;
 
         double aspect = (double)w / h;
-        // Переходная геометрия разворачивания даёт дикие пропорции — игнорируем
+        // The transitional geometry of a restore gives wild proportions: ignore it
         if (aspect is < 0.2 or > 4.5)
             return false;
         if (Math.Abs(aspect - item.Aspect) < 0.01)
@@ -329,7 +325,7 @@ internal sealed unsafe class WindowTracker : IDisposable
         return true;
     }
 
-    /// <summary>Классический alt-tab-фильтр + отсев cloaked-окон и всплывающих уведомлений.</summary>
+    /// <summary>The classic alt-tab filter, plus weeding out cloaked windows and popup notifications.</summary>
     static bool IsAppWindow(HWND hwnd)
     {
         if (!PInvoke.IsWindowVisible(hwnd))
@@ -346,7 +342,7 @@ internal sealed unsafe class WindowTracker : IDisposable
         if (IsTaskbarDeleted(hwnd) || IsShellCoreWindow(hwnd))
             return false;
 
-        // Правило alt-tab (Raymond Chen): у owned-цепочки показывается корневой владелец.
+        // The alt-tab rule (Raymond Chen): an owned chain is shown as its root owner.
         if ((exStyle & WINDOW_EX_STYLE.WS_EX_APPWINDOW) == 0)
         {
             HWND walk = default;
@@ -362,23 +358,23 @@ internal sealed unsafe class WindowTracker : IDisposable
                 return false;
         }
 
-        // Cloaked: suspended UWP, окна других виртуальных рабочих столов.
+        // Cloaked: suspended UWP apps, windows on other virtual desktops.
         int cloaked = 0;
         PInvoke.DwmGetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, sizeof(int));
         return cloaked == 0;
     }
 
     /// <summary>
-    /// Окно убрано из таскбара через ITaskbarList::DeleteTab: shell помечает его
-    /// недокументированным window prop и по нему же прячет из Alt+Tab. Стилями
-    /// это не читается (пример — всплывающее WPF-окно КОМПАС-3D).
+    /// The window was removed from the taskbar with ITaskbarList::DeleteTab: the shell marks it
+    /// with an undocumented window prop and hides it from Alt+Tab by the same prop. The styles
+    /// don't show it (example: a popup WPF window of KOMPAS-3D).
     /// </summary>
     static bool IsTaskbarDeleted(HWND hwnd) => PInvoke.GetProp(hwnd, "ITaskList_Deleted") != default;
 
     /// <summary>
-    /// «Голый» CoreWindow — shell-инфраструктура (Пуск, поиск, панель ввода):
-    /// попадал в ленту по UNCLOAKED в момент открытия. UWP-приложения представлены
-    /// хостом ApplicationFrameWindow, так что класс отсекается целиком.
+    /// A "bare" CoreWindow is shell infrastructure (Start, search, the input panel):
+    /// it got into the list on UNCLOAKED when opened. UWP apps are represented by
+    /// the ApplicationFrameWindow host, so the class is excluded entirely.
     /// </summary>
     static bool IsShellCoreWindow(HWND hwnd)
     {
@@ -391,11 +387,11 @@ internal sealed unsafe class WindowTracker : IDisposable
     }
 
     /// <summary>
-    /// Всплывающее уведомление (тост, баннер мессенджера, OSD), а не рабочее окно.
-    /// Признаки нарочно консервативные — потерять настоящее окно хуже лишнего таба:
-    /// либо окно принципиально не активируется, либо у него нет ни рамки, ни кнопок,
-    /// ни заголовка с системным меню, И оно заметно меньше монитора (иначе это
-    /// безрамочное полноэкранное окно — игры и плееры делают именно такие).
+    /// A popup notification (toast, messenger banner, OSD), not a working window.
+    /// The signs are deliberately conservative, since losing a real window is worse than an extra tab:
+    /// either the window never activates, or it has no frame, no buttons and
+    /// no caption with a system menu, AND it is noticeably smaller than the display (otherwise it's
+    /// a borderless fullscreen window, which is exactly what games and players make).
     /// </summary>
     static bool IsNotification(HWND hwnd, WINDOW_EX_STYLE exStyle)
     {

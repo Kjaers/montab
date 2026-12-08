@@ -5,15 +5,15 @@ using Windows.Win32.Storage.FileSystem;
 namespace Montab.Config;
 
 /// <summary>
-/// Небольшой текстовый файл UTF-8 целиком, напрямую через Win32: FileStream,
-/// StreamReader и таблицы кодировок из BCL ради одного файла настроек не нужны.
+/// A small UTF-8 text file read whole, straight through Win32: FileStream,
+/// StreamReader and the BCL encoding tables aren't needed for one settings file.
 /// </summary>
 internal static unsafe class TextFile
 {
-    // Файл настроек — сотни байт; всё, что больше, заведомо не наш файл
+    // The settings file is a few hundred bytes; anything bigger is certainly not ours
     const long MaxBytes = 1 << 20;
 
-    /// <summary>Текст файла; null — файла нет или он не читается.</summary>
+    /// <summary>The file's text; null: no file, or it can't be read.</summary>
     public static char[]? Read(string path)
     {
         HANDLE file;
@@ -42,7 +42,7 @@ internal static unsafe class TextFile
         if (bytes is null)
             return null;
 
-        // Метка UTF-8 (BOM) в текст не входит
+        // The UTF-8 mark (BOM) isn't part of the text
         int skip = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
         int byteCount = bytes.Length - skip;
         if (byteCount == 0)
@@ -59,7 +59,7 @@ internal static unsafe class TextFile
     }
 
     /// <summary>
-    /// Перезаписывает файл текстом (UTF-8 без BOM); false — записать не удалось.
+    /// Overwrites the file with the text (UTF-8, no BOM); false: the write failed.
     /// Crash-safe: the text goes to "&lt;path&gt;.tmp", is flushed to disk, and only then
     /// replaces the file in one atomic rename — a crash or power cut mid-save leaves either
     /// the old file or the new one, never a half-written one.

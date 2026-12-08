@@ -1,7 +1,6 @@
 using Montab.Config;
 using Windows.Win32;
 using Windows.Win32.Foundation;
-using Windows.Win32.Graphics.Gdi;
 using Windows.Win32.UI.Shell;
 using Windows.Win32.UI.WindowsAndMessaging;
 
@@ -9,24 +8,18 @@ namespace Montab.App;
 
 /// <summary>
 /// The footer's launch buttons: a new default-browser window and a new File Explorer window.
-/// Neither program lets us say which screen a new window goes to, so the host waits for the
-/// window to appear and then moves it (<see cref="MoveToMonitor"/>).
+/// Where the window opens, and whether maximized, is up to the browser / Explorer: both
+/// reuse the size and place of their last window.
 /// </summary>
 internal static unsafe class Launcher
 {
     const uint AsfwAny = unchecked((uint)-1); // ASFW_ANY
 
-    /// <summary>
-    /// Starts a new window of the default browser. Returns the program name to wait for
-    /// (exe without ".exe"), or null if there's no default browser or it didn't start.
-    /// </summary>
-    public static string? StartBrowserWindow()
+    /// <summary>Starts a new window of the default browser; false if there is none or it didn't start.</summary>
+    public static bool StartBrowserWindow()
     {
         string? exe = DefaultBrowser();
-        if (exe is null)
-            return null;
-        string name = GroupSettings.NormalizeApp(exe);
-        return Start(exe, NewWindowArgs(name)) ? name : null;
+        return exe is not null && Start(exe, NewWindowArgs(GroupSettings.NormalizeApp(exe)));
     }
 
     /// <summary>Starts a new File Explorer window (opens on Home / This PC, as configured).</summary>
@@ -39,7 +32,7 @@ internal static unsafe class Launcher
     /// </summary>
     static string? NewWindowArgs(string exeName) => exeName.ToLowerInvariant() switch
     {
-        "firefox" or "librewolf" or "waterfox" or "floorp" or "zen" or "mullvadbrowser" or "thunderbird"
+        "firefox" or "librewolf" or "waterfox" or "floorp" or "zen" or "mullvadbrowser"
             => "-new-window",
         "chrome" or "msedge" or "brave" or "vivaldi" or "opera" or "launcher" or "chromium" or "yandex"
             or "thorium" or "arc" => "--new-window",
@@ -69,61 +62,5 @@ internal static unsafe class Launcher
         nint result = (nint)PInvoke.ShellExecute(default, "open", file, args, null,
             SHOW_WINDOW_CMD.SW_SHOWNORMAL).Value;
         return result > 32;
-    }
-
-    /// <summary>
-    /// Put a window on the given monitor: centred in its work area at its own size (shrunk to
-    /// fit), or maximized there if it was maximized. Nothing happens if it is already there.
-    /// </summary>
-    public static void MoveToMonitor(HWND hwnd, HMONITOR target)
-    {
-        if (PInvoke.MonitorFromWindow(hwnd, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST) == target)
-            return;
-        var mi = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
-        if (!PInvoke.GetMonitorInfo(target, ref mi))
-            return;
-        var work = mi.rcWork;
-
-        var placement = new WINDOWPLACEMENT { length = (uint)sizeof(WINDOWPLACEMENT) };
-        if (!PInvoke.GetWindowPlacement(hwnd, ref placement))
-            return;
-
-        if (PInvoke.IsZoomed(hwnd))
-        {
-            // The restored rect lives in workspace coordinates (relative to the primary
-            // monitor's work area); maximizing goes to the monitor that rect is on
-            var primary = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
-            var primaryMonitor = PInvoke.MonitorFromPoint(default, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY);
-            if (!PInvoke.GetMonitorInfo(primaryMonitor, ref primary))
-                return;
-            var normal = placement.rcNormalPosition;
-            var centred = Centre(normal.right - normal.left, normal.bottom - normal.top, work);
-            placement.rcNormalPosition = new RECT
-            {
-                left = centred.left - primary.rcWork.left,
-                top = centred.top - primary.rcWork.top,
-                right = centred.right - primary.rcWork.left,
-                bottom = centred.bottom - primary.rcWork.top,
-            };
-            placement.showCmd = SHOW_WINDOW_CMD.SW_SHOWMAXIMIZED;
-            placement.flags = 0;
-            PInvoke.SetWindowPlacement(hwnd, in placement);
-            return;
-        }
-
-        if (!PInvoke.GetWindowRect(hwnd, out RECT r))
-            return;
-        var rect = Centre(r.right - r.left, r.bottom - r.top, work);
-        PInvoke.SetWindowPos(hwnd, default, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-            SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
-    }
-
-    static RECT Centre(int width, int height, RECT area)
-    {
-        width = Math.Min(width, area.right - area.left);
-        height = Math.Min(height, area.bottom - area.top);
-        int left = area.left + (area.right - area.left - width) / 2;
-        int top = area.top + (area.bottom - area.top - height) / 2;
-        return new RECT { left = left, top = top, right = left + width, bottom = top + height };
     }
 }

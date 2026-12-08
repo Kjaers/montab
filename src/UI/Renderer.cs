@@ -9,9 +9,9 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Montab.UI;
 
 /// <summary>
-/// GDI-отрисовка панели. Backbuffer, шрифт и размеры кешируются и
-/// пересоздаются только при изменении размера окна или DPI —
-/// в обычном кадре ничего не выделяется.
+/// GDI rendering of the panel. The backbuffer, font and sizes are cached and
+/// recreated only when the window size or DPI changes:
+/// nothing is allocated in an ordinary frame.
 /// </summary>
 internal sealed unsafe class Renderer : IDisposable
 {
@@ -35,7 +35,7 @@ internal sealed unsafe class Renderer : IDisposable
     readonly HBRUSH _dragFillBrush = PInvoke.CreateSolidBrush(new COLORREF(0x004A4A4A));
     readonly HBRUSH _dragFrameBrush = PInvoke.CreateSolidBrush(new COLORREF(0x00909090));
 
-    // Кеш на текущий DPI
+    // Cache for the current DPI
     uint _dpi;
     HFONT _font;
     HFONT _iconFont;
@@ -46,7 +46,7 @@ internal sealed unsafe class Renderer : IDisposable
     int _clockFontsFor;
     int _iconSize, _pad, _gripDot, _gripGap, _header, _footer, _thinBorder, _thickBorder;
 
-    // Кеш backbuffer'а на текущий размер клиентской области. A 32bpp top-down DIB
+    // Backbuffer cache for the current client area size. A 32bpp top-down DIB
     // section rather than a device bitmap: the privacy blur needs direct pixel access.
     HDC _memDc;
     HBITMAP _memBmp;
@@ -131,7 +131,7 @@ internal sealed unsafe class Renderer : IDisposable
         }
     }
 
-    /// <summary>Гриппер-«ручка» сверху: за неё панель перетаскивают на другой монитор/край.</summary>
+    /// <summary>The grip "handle" at the top: drag it to move the panel to another display/edge.</summary>
     void DrawHeaderGrip(RECT client)
     {
         int centerX = (client.left + client.right) / 2;
@@ -360,7 +360,7 @@ internal sealed unsafe class Renderer : IDisposable
     }
 
     /// <summary>
-    /// Цельная рамка вокруг блока «заголовок + превью». Sides and bottom are drawn outward
+    /// One frame around the "title + preview" block. Sides and bottom are drawn outward
     /// from bounds — inside, DWM composites the preview over our GDI. The top edge is drawn
     /// inward, over the label (plain GDI), so a row's top never moves when it expands into
     /// a preview or becomes active: everything grows downward and sideways only.
@@ -450,7 +450,7 @@ internal sealed unsafe class Renderer : IDisposable
         if (blurTitle)
             Blur(textRect);
 
-        // Крестик закрытия приложения
+        // The app's close button
         if (closeHover)
             PInvoke.FillRect(_memDc, in close, _closeHoverBrush);
         PInvoke.SetTextColor(_memDc, closeHover ? White : TextDimColor);

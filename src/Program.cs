@@ -5,8 +5,8 @@ using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.WindowsAndMessaging;
 
-// Единственный экземпляр: именованный мьютекс держится до выхода процесса,
-// хэндл намеренно не закрывается — его освободит система.
+// Single instance: a named mutex is held until the process exits;
+// the handle is deliberately never closed, the system releases it.
 PInvoke.CreateMutex(null, true, "montab.single-instance");
 if (Marshal.GetLastPInvokeError() == (int)WIN32_ERROR.ERROR_ALREADY_EXISTS)
     return;

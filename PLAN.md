@@ -1,5 +1,3 @@
-**EN** | [RU](PLAN_RU.md)
-
 # montab — architecture and final requirements (as built)
 
 > Status: fully implemented, see README for user-facing documentation.
@@ -125,7 +123,7 @@ montab/
 │  │  ├─ WindowRef.cs         # HWND → window object via GWLP_USERDATA (many windows)
 │  │  ├─ AppBar.cs            # SHAppBarMessage wrapper
 │  │  ├─ Autostart.cs         # HKCU\...\Run
-│  │  └─ Strings.cs           # RU/EN menu strings (GetUserDefaultUILanguage)
+│  │  └─ Strings.cs           # UI strings (English)
 │  ├─ Core/
 │  │  ├─ WindowTracker.cs     # EnumWindows + WinEventHook → two-section list
 │  │  ├─ WindowItem.cs        # hwnd, title, icon, monitor, aspect, IsMinimized, zoom
@@ -270,8 +268,7 @@ system minimize.
 - Active window: accent frame around the whole block + preview dimming
   (`opacity` ≈ 110).
 - Panel context menu: dock edge, hide the panel on this display, autostart
-  (HKCU\...\Run), exit; localized (Russian system UI language → Russian,
-  otherwise English).
+  (HKCU\...\Run), exit.
 - Notification windows get no tab: filtered out by `WS_EX_NOACTIVATE`, and also
   windows with no frame styles (`WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|
   WS_SYSMENU`) and no `WS_CAPTION` **if** they are also smaller than half the

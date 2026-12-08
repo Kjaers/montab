@@ -14,9 +14,9 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Montab.App;
 
 /// <summary>
-/// Окно панели одного монитора: WS_POPUP без рамки, докается через AppBar,
-/// не активируется по клику (WS_EX_NOACTIVATE), скрыто из alt-tab.
-/// В ленту попадают только окна своего монитора.
+/// The panel window of one display: a borderless WS_POPUP docked through AppBar,
+/// not activated by clicks (WS_EX_NOACTIVATE), hidden from alt-tab.
+/// Its list holds only the windows on its own display.
 /// </summary>
 internal sealed unsafe class PanelWindow
 {
@@ -44,7 +44,7 @@ internal sealed unsafe class PanelWindow
     static readonly HWND TopmostAnchor = new(-1); // HWND_TOPMOST
     static readonly HWND BottomAnchor = new(1);   // HWND_BOTTOM
 
-    // Системные курсоры разделяемые — загружаются один раз, не освобождаются
+    // System cursors are shared: loaded once, never freed
     static readonly HCURSOR ArrowCursor = PInvoke.LoadCursor(default, PInvoke.IDC_ARROW);
     static readonly HCURSOR SizeWECursor = PInvoke.LoadCursor(default, PInvoke.IDC_SIZEWE);
     static readonly HCURSOR SizeNSCursor = PInvoke.LoadCursor(default, PInvoke.IDC_SIZENS);
@@ -56,7 +56,7 @@ internal sealed unsafe class PanelWindow
     readonly SwitchController _switch;
     readonly LayoutEngine _layout = new();
     readonly Renderer _renderer = new();
-    /// <summary>Окна своего монитора; список переиспользуется между кадрами.</summary>
+    /// <summary>Windows on this display; the list is reused between frames.</summary>
     readonly List<WindowItem> _mine = [];
     IReadOnlyList<LayoutItem> _layoutItems = [];
     int _scrollOffset;
@@ -103,7 +103,7 @@ internal sealed unsafe class PanelWindow
     WindowItem? _hoverClose;
     int _pressX, _pressY;
 
-    // Hover-лупа: наведение на превью без нажатий включает временный zoom+pan
+    // Hover magnifier: resting over a preview without clicking turns on a temporary zoom+pan
     WindowItem? _hoverZoomItem;
     WindowItem? _hoverCandidate;
     double _savedZoom = 1, _savedCenterX = 0.5, _savedCenterY = 0.5;
@@ -174,7 +174,7 @@ internal sealed unsafe class PanelWindow
                 lpfnWndProc = &StaticWndProc,
                 hInstance = hInstance,
                 hCursor = ArrowCursor,
-                // hbrBackground не нужен: WM_ERASEBKGND подавлен, весь фон рисует Renderer
+                // No hbrBackground: WM_ERASEBKGND is suppressed, Renderer paints all of the background
                 lpszClassName = className,
             };
             if (PInvoke.RegisterClassEx(&wc) == 0)
@@ -184,14 +184,14 @@ internal sealed unsafe class PanelWindow
         s_classRegistered = true;
     }
 
-    /// <summary>Панель уезжает (монитор отключили или её выключили в трее).</summary>
+    /// <summary>The panel goes away (display disconnected, or turned off in the tray).</summary>
     public void Destroy()
     {
         if (_hwnd != default)
             PInvoke.DestroyWindow(_hwnd);
     }
 
-    /// <summary>Монитор переехал/сменил разрешение — пересогласовать полосу.</summary>
+    /// <summary>The display moved or changed resolution: renegotiate the strip.</summary>
     public void SetDisplay(DisplayInfo display)
     {
         _display = display;
@@ -199,8 +199,8 @@ internal sealed unsafe class PanelWindow
     }
 
     /// <summary>
-    /// Рабочая область монитора залезает под панель: shell потерял нашу полосу
-    /// (выход из гибернации, сброс work area). Во время ресайза перекрытие штатное.
+    /// The display's work area creeps under the panel: the shell lost our strip
+    /// (resume from hibernation, work area reset). During a resize the overlap is expected.
     /// </summary>
     public bool IsWorkAreaBroken()
     {
@@ -212,7 +212,7 @@ internal sealed unsafe class PanelWindow
         return Math.Min(wnd.right, mi.rcWork.right) > Math.Max(wnd.left, mi.rcWork.left);
     }
 
-    /// <summary>Регистрация appbar'а с нуля — shell о нём забыл.</summary>
+    /// <summary>Register the appbar from scratch: the shell forgot about it.</summary>
     public void ReregisterAppBar()
     {
         if (_appBar is null)
@@ -222,7 +222,7 @@ internal sealed unsafe class PanelWindow
         UpdatePosition();
     }
 
-    /// <summary>Настройки панели изменили извне (меню трея) — переразместиться.</summary>
+    /// <summary>The panel's settings were changed elsewhere (tray menu): place it again.</summary>
     public void Relayout() => UpdatePosition();
 
     public void Invalidate()
@@ -264,7 +264,7 @@ internal sealed unsafe class PanelWindow
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     static LRESULT StaticWndProc(HWND hwnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
-        // Исключение, ушедшее в нативный фрейм, под AOT роняет процесс без диагностики.
+        // An exception escaping into a native frame kills the process under AOT with no diagnostics.
         try
         {
             if (msg == PInvoke.WM_NCCREATE)
@@ -295,7 +295,7 @@ internal sealed unsafe class PanelWindow
                     UpdatePosition();
                     break;
                 case PInvoke.ABN_FULLSCREENAPP:
-                    // Полноэкранное приложение: уходим вниз z-order, потом возвращаемся.
+                    // A fullscreen app: go to the bottom of the z-order, then come back.
                     SetFullscreenApp(lParam.Value != 0);
                     break;
             }
@@ -341,7 +341,7 @@ internal sealed unsafe class PanelWindow
                 return new LRESULT(0);
 
             case PInvoke.WM_ERASEBKGND:
-                return new LRESULT(1); // всё рисуется в WM_PAINT с двойным буфером
+                return new LRESULT(1); // everything is drawn in WM_PAINT, double-buffered
 
             case PInvoke.WM_SETCURSOR:
                 if ((lParam.Value & 0xFFFF) == PInvoke.HTCLIENT)
@@ -357,7 +357,7 @@ internal sealed unsafe class PanelWindow
                         PInvoke.SetCursor(SizeAllCursor);
                         return new LRESULT(1);
                     }
-                    // Активная hover-лупа или Ctrl над увеличенным превью — режим pan
+                    // Active hover magnifier, or Ctrl over a zoomed preview: pan mode
                     bool ctrlHeld = (PInvoke.GetKeyState(0x11 /* VK_CONTROL */) & 0x8000) != 0;
                     if (HitTest(cur.X, cur.Y) is { IsStrip: false } hover
                         && Inside(hover.Preview, cur.X, cur.Y)
@@ -379,7 +379,7 @@ internal sealed unsafe class PanelWindow
                 if (IsInGrip(GetXLParam(lParam)))
                 {
                     _resizing = true;
-                    // Панель могла быть утоплена fullscreen-приложением — вернуть наверх
+                    // A fullscreen app may have pushed the panel down: bring it back up
                     PInvoke.SetWindowPos(hwnd, ZAnchor(), 0, 0, 0, 0,
                         SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE |
                         SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
@@ -403,7 +403,7 @@ internal sealed unsafe class PanelWindow
             case PInvoke.WM_LBUTTONUP:
                 if (_resizing)
                 {
-                    PInvoke.ReleaseCapture(); // ресайз завершит WM_CAPTURECHANGED
+                    PInvoke.ReleaseCapture(); // WM_CAPTURECHANGED finishes the resize
                 }
                 else if (_press == PressState.Dragging)
                 {
@@ -467,8 +467,8 @@ internal sealed unsafe class PanelWindow
             case PInvoke.WM_CAPTURECHANGED:
                 if (_resizing)
                 {
-                    // Переговоры с shell один раз в конце drag (и при его обрыве):
-                    // work area и максимизированные окна встают по итоговой ширине.
+                    // Talk to the shell once, at the end of the drag (or when it's cut short):
+                    // the work area and maximized windows settle at the final width.
                     _resizing = false;
                     UpdatePosition();
                     _host.Save();
@@ -483,8 +483,8 @@ internal sealed unsafe class PanelWindow
                 return new LRESULT(0);
 
             case PInvoke.WM_CLOSE:
-                // Внешний сигнал завершения (taskkill, конец сеанса) — уходит всё приложение;
-                // скрыть отдельную панель можно из её меню или из трея.
+                // External request to quit (taskkill, end of session): the whole app goes;
+                // a single panel can be hidden from its own menu or from the tray.
                 _host.Exit();
                 return new LRESULT(0);
 
@@ -501,7 +501,7 @@ internal sealed unsafe class PanelWindow
         return PInvoke.DefWindowProc(hwnd, msg, wParam, lParam);
     }
 
-    #region Позиционирование
+    #region Positioning
 
     /// <summary>
     /// A fullscreen app is in front on this monitor (the shell said so, or we are bringing
@@ -542,7 +542,7 @@ internal sealed unsafe class PanelWindow
             SetFullscreenApp(false);
     }
 
-    /// <summary>Пересогласовывает полосу appbar'а и ставит окно в полученный rect.</summary>
+    /// <summary>Renegotiates the appbar strip and puts the window in the resulting rect.</summary>
     void UpdatePosition()
     {
         if (_updatingPosition || _appBar is null || _hwnd == default)
@@ -557,8 +557,8 @@ internal sealed unsafe class PanelWindow
             var rc = _appBar.SetPos(_mon.Edge, PanelBand(), PanelWidth(), current);
             bool moved = rc.left != current.left || rc.top != current.top ||
                          rc.right != current.right || rc.bottom != current.bottom;
-            // MoveWindow недостаточно: бит WS_EX_TOPMOST может рассинхронизироваться
-            // с фактической z-позицией — переутверждаем topmost при каждом размещении
+            // MoveWindow isn't enough: the WS_EX_TOPMOST bit can drift out of step
+            // with the actual z-position, so topmost is reasserted on every placement
             // (but never over a fullscreen app)
             PInvoke.SetWindowPos(_hwnd, _fullscreenApp ? BottomAnchor : ZAnchor(),
                 rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
@@ -698,8 +698,8 @@ internal sealed unsafe class PanelWindow
     }
 
     /// <summary>
-    /// Лёгкая установка размера БЕЗ переговоров с shell — только в процессе drag,
-    /// чтобы максимизированные окна не переезжали и не мерцали на каждом шаге.
+    /// Light size change WITHOUT talking to the shell: only while dragging,
+    /// so maximized windows don't move and flicker at every step.
     /// </summary>
     void DragSetSize(bool keepZOrder = false)
     {
@@ -713,12 +713,12 @@ internal sealed unsafe class PanelWindow
         PInvoke.SetWindowPos(_hwnd, ZAnchor(),
             rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
             SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | (keepZOrder ? SET_WINDOW_POS_FLAGS.SWP_NOZORDER : 0));
-        // WM_PAINT низкоприоритетен и при потоке WM_MOUSEMOVE запаздывает —
-        // форсируем перерисовку немедленно.
+        // WM_PAINT has low priority and lags behind a stream of WM_MOUSEMOVE:
+        // force the repaint right away.
         PInvoke.UpdateWindow(_hwnd);
     }
 
-    /// <summary>Ширина панели в пикселях: процент от монитора, минимум 40px.</summary>
+    /// <summary>Panel width in pixels: a percentage of the display, at least 40px.</summary>
     int PanelWidth()
     {
         double pct = Math.Clamp(_mon.WidthPercent, Settings.MinWidthPercent, Settings.MaxWidthPercent);
@@ -727,9 +727,9 @@ internal sealed unsafe class PanelWindow
 
     #endregion
 
-    #region Взаимодействие
+    #region Interaction
 
-    /// <summary>Пересчёт кеша DPI-зависимых размеров (смена DPI монитора или UI scale).</summary>
+    /// <summary>Recompute the cached DPI-dependent sizes (display DPI or UI scale changed).</summary>
     void SetDpi(uint systemDpi)
     {
         _systemDpi = systemDpi;
@@ -739,7 +739,7 @@ internal sealed unsafe class PanelWindow
         _footerPx = LayoutEngine.Scale(LayoutEngine.FooterLogical, _dpi);
         _dragThresholdPx = LayoutEngine.Scale(8, systemDpi);
         _repeatRadiusPx = LayoutEngine.Scale(16, systemDpi);
-        _wheelStepPx = LayoutEngine.Scale(60, _dpi); // px за один щелчок колеса
+        _wheelStepPx = LayoutEngine.Scale(60, _dpi); // px per wheel notch
     }
 
     /// <summary>UI scale changed in settings: resize everything in the panel live.</summary>
@@ -811,7 +811,7 @@ internal sealed unsafe class PanelWindow
             PInvoke.InvalidateRect(_hwnd, null, false);
     }
 
-    /// <summary>Окна этого монитора в порядке общей ленты (список переиспользуется).</summary>
+    /// <summary>This display's windows in the order of the shared list (the list is reused).</summary>
     IReadOnlyList<WindowItem> CollectMine()
     {
         _mine.Clear();
@@ -825,7 +825,7 @@ internal sealed unsafe class PanelWindow
 
     void Scroll(int wheelDelta) => SetScrollOffset(_scrollOffset + wheelDelta * _wheelStepPx / 120);
 
-    /// <summary>Абсолютный скролл ленты (колесо и драг скроллбара).</summary>
+    /// <summary>Absolute scroll of the list (wheel and scrollbar drag).</summary>
     internal void SetScrollOffset(int offset)
     {
         var client = ContentRect();
@@ -834,16 +834,16 @@ internal sealed unsafe class PanelWindow
 
         if (offset == _scrollOffset)
             return;
-        CancelHoverZoom(); // лента уезжает из-под курсора
+        CancelHoverZoom(); // the list moves out from under the pointer
         _scrollOffset = offset;
         PInvoke.InvalidateRect(_hwnd, null, false);
     }
 
-    /// <summary>Клик по этой точке панели попадает в крестик закрытия?</summary>
+    /// <summary>Does a click at this point of the panel hit a close button?</summary>
     internal bool IsOverCloseButton(int x, int y)
         => HitTest(x, y) is { } li && Inside(LayoutEngine.CloseRect(li.Label), x, y);
 
-    /// <summary>Курсор над панелью (или её скроллбаром) — показать скроллбар.</summary>
+    /// <summary>The pointer is over the panel (or its scrollbar): show the scrollbar.</summary>
     internal void PointerSeen()
     {
         if (_pointerNearby)
@@ -852,7 +852,7 @@ internal sealed unsafe class PanelWindow
         _scrollbar?.UpdateVisibility(true);
     }
 
-    /// <summary>Похоже, курсор ушёл; скрываем скроллбар, только если он вне окна панели.</summary>
+    /// <summary>The pointer seems to have left; hide the scrollbar only if it's outside the panel window.</summary>
     internal void PointerMaybeGone()
     {
         if (!_pointerNearby)
@@ -933,7 +933,7 @@ internal sealed unsafe class PanelWindow
         if (IsInFooter(y) || HeaderAt(x, y) is not null)
             return;
 
-        // «Ручка» сверху или пустая зона — перетаскивание всей панели
+        // The handle at the top or empty space: drag the whole panel
         if (y < _headerPx || HitTest(x, y) is not { } li)
         {
             _press = PressState.PanelDrag;
@@ -942,7 +942,7 @@ internal sealed unsafe class PanelWindow
             return;
         }
 
-        // Клик не должен внезапно включать hover-лупу
+        // A click must not suddenly turn on the hover magnifier
         ClearHoverCandidate();
 
         _press = PressState.Pressed;
@@ -984,7 +984,7 @@ internal sealed unsafe class PanelWindow
                     CancelHoverZoom();
                     _press = PressState.Dragging;
                     PInvoke.SetCursor(SizeNSCursor);
-                    PInvoke.InvalidateRect(_hwnd, null, false); // подсветка таскаемого
+                    PInvoke.InvalidateRect(_hwnd, null, false); // highlight of the dragged row
                     DragTo(x, y);
                 }
                 break;
@@ -999,7 +999,7 @@ internal sealed unsafe class PanelWindow
                 break;
 
             case PressState.None:
-                // Один hit-test на движение — общий для лупы, pan и крестика
+                // One hit test per move, shared by the magnifier, pan and the close button
                 var over = HitTest(x, y);
                 if (ctrl)
                 {
@@ -1019,8 +1019,8 @@ internal sealed unsafe class PanelWindow
     }
 
     /// <summary>
-    /// Hover-лупа: задержка над превью включает временный zoom,
-    /// движение панорамирует, уход с превью — восстановление.
+    /// Hover magnifier: resting over a preview turns on a temporary zoom,
+    /// moving pans, leaving the preview restores it.
     /// </summary>
     void HoverZoomMove(LayoutItem? over, int x, int y)
     {
@@ -1062,7 +1062,7 @@ internal sealed unsafe class PanelWindow
         if (candidate is null || _press != PressState.None || _hoverZoomItem is not null)
             return;
 
-        // Мышь всё ещё над этим же превью?
+        // Is the mouse still over the same preview?
         var pt = GetCursorClientPos();
         if (HitTest(pt.X, pt.Y) is not { IsStrip: false } li || li.Window != candidate
             || !Inside(li.Preview, pt.X, pt.Y))
@@ -1075,7 +1075,7 @@ internal sealed unsafe class PanelWindow
         _savedCenterY = candidate.CenterY;
         _hoverZoomItem = candidate;
 
-        // Лупа всегда ровно ×5, независимо от постоянного Ctrl-zoom
+        // The magnifier is always exactly ×5, regardless of the persistent Ctrl zoom
         candidate.Zoom = HoverZoomFactor;
         PInvoke.SetCursor(SizeAllCursor);
         SetCenterFromPoint(candidate, pt.X, pt.Y);
@@ -1116,8 +1116,8 @@ internal sealed unsafe class PanelWindow
             PInvoke.InvalidateRect(_hwnd, null, false);
         }
 
-        // Всегда: иначе WM_MOUSELEAVE не придёт, и hover-лупа или подсветка
-        // крестика «залипнут», когда мышь уйдёт с панели.
+        // Always: otherwise WM_MOUSELEAVE never comes, and the hover magnifier or the
+        // close button highlight would stick once the mouse leaves the panel.
         var tme = new TRACKMOUSEEVENT
         {
             cbSize = (uint)sizeof(TRACKMOUSEEVENT),
@@ -1146,12 +1146,12 @@ internal sealed unsafe class PanelWindow
         _pressItem = null;
         PInvoke.ReleaseCapture();
         if (wasDragging)
-            PInvoke.InvalidateRect(_hwnd, null, false); // снять подсветку таскаемого
+            PInvoke.InvalidateRect(_hwnd, null, false); // clear the highlight of the dragged row
     }
 
     /// <summary>
-    /// Бросок панели: свой монитор — смена края по половине экрана,
-    /// свободный чужой — переезд туда (у занятого своя панель уже есть).
+    /// Dropping the panel: on its own display, switch edge by which half of the screen;
+    /// on a free other display, move there (an occupied one already has its own panel).
     /// </summary>
     void DropPanel()
     {
@@ -1167,7 +1167,7 @@ internal sealed unsafe class PanelWindow
         _host.MovePanel(this, target, pt.X);
     }
 
-    /// <summary>Центр видимой области по позиции курсора над превью данного окна.</summary>
+    /// <summary>Centre of the visible area from the pointer position over this window's preview.</summary>
     void SetCenterFromPoint(WindowItem item, int x, int y)
     {
         foreach (var li in _layoutItems)
@@ -1198,10 +1198,10 @@ internal sealed unsafe class PanelWindow
                 _host.ToggleSettings(this);
                 return;
             case FooterButton.Browser:
-                _host.OpenBrowserWindow(this);
+                _host.OpenBrowserWindow();
                 return;
             case FooterButton.Explorer:
-                _host.OpenExplorerWindow(this);
+                _host.OpenExplorerWindow();
                 return;
         }
 
@@ -1216,8 +1216,8 @@ internal sealed unsafe class PanelWindow
 
         if (Inside(LayoutEngine.CloseRect(li.Label), x, y))
         {
-            // Повторный клик в зоне крестика: после закрытия лента сдвинулась,
-            // под курсором крестик чужого окна — не закрываем его случайно.
+            // A repeat click on the close button: after a close the list shifted, and the
+            // button under the pointer belongs to another window; don't close it by accident.
             if (IsRepeatClick(_closeClickTick, _closeClickX, _closeClickY, x, y))
                 return;
             _closeClickTick = Environment.TickCount;
@@ -1229,7 +1229,7 @@ internal sealed unsafe class PanelWindow
 
         if (ctrl)
         {
-            // Ctrl+клик — сброс zoom&pan этого превью
+            // Ctrl+click: reset this preview's zoom & pan
             li.Window.ResetZoom();
             PInvoke.InvalidateRect(_hwnd, null, false);
             return;
@@ -1266,7 +1266,7 @@ internal sealed unsafe class PanelWindow
             return;
         }
 
-        // Меню осталось за «ручкой» вверху, пустой частью ленты и футером
+        // The menu remains on the top handle, the empty part of the list, and the footer
         if (y < _headerPx || HitTest(x, y) is not { } li)
         {
             ShowContextMenu();
@@ -1284,7 +1284,7 @@ internal sealed unsafe class PanelWindow
         PInvoke.InvalidateRect(_hwnd, null, false);
     }
 
-    /// <summary>Системное сворачивание с передачей фокуса следующему по истории окну.</summary>
+    /// <summary>System minimize, handing focus to the next window in the history.</summary>
     void Minimize(WindowItem item)
     {
         if (!PInvoke.IsWindow(item.Hwnd))
@@ -1295,7 +1295,7 @@ internal sealed unsafe class PanelWindow
             _switch.ActivateMostRecentExcept(item.Hwnd);
     }
 
-    /// <summary>Второй клик того же жеста: в пределах double-click-времени (с запасом) и рядом.</summary>
+    /// <summary>Second click of the same gesture: within the double-click time (with a margin) and close by.</summary>
     bool IsRepeatClick(int tick, int px, int py, int x, int y)
     {
         int elapsed = Environment.TickCount - tick;
@@ -1304,10 +1304,10 @@ internal sealed unsafe class PanelWindow
         return Math.Abs(x - px) <= _repeatRadiusPx && Math.Abs(y - py) <= _repeatRadiusPx;
     }
 
-    /// <summary>Ctrl+колесо над превью: постоянный zoom ×1..×5.</summary>
+    /// <summary>Ctrl+wheel over a preview: persistent zoom ×1..×5.</summary>
     void CtrlZoom(int wheelDelta)
     {
-        CancelHoverZoom(); // ctrl управляет постоянным zoom, лупа не должна мешать
+        CancelHoverZoom(); // Ctrl drives the persistent zoom; the magnifier must not interfere
         var pt = GetCursorClientPos();
         if (HitTest(pt.X, pt.Y) is not { IsStrip: false } li || !Inside(li.Preview, pt.X, pt.Y))
             return;
@@ -1325,7 +1325,7 @@ internal sealed unsafe class PanelWindow
         PInvoke.InvalidateRect(_hwnd, null, false);
     }
 
-    /// <summary>Ctrl+движение мыши над увеличенным превью: центр видимой области.</summary>
+    /// <summary>Ctrl+mouse move over a zoomed preview: centre of the visible area.</summary>
     void CtrlPan(LayoutItem? over, int x, int y)
     {
         if (over is not { IsStrip: false } li || li.Window.Zoom <= 1.001)
@@ -1341,7 +1341,7 @@ internal sealed unsafe class PanelWindow
         return pt;
     }
 
-    /// <summary>Зона захвата ресайза — узкая полоса вдоль внутреннего края панели.</summary>
+    /// <summary>Resize grip zone: a narrow strip along the panel's inner edge.</summary>
     bool IsInGrip(int clientX)
     {
         PInvoke.GetClientRect(_hwnd, out RECT rc);
@@ -1371,7 +1371,7 @@ internal sealed unsafe class PanelWindow
             PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdExit, Strings.Exit);
 
             PInvoke.GetCursorPos(out System.Drawing.Point pt);
-            // Классический трюк: без этого меню у неактивируемого окна не закрывается кликом мимо.
+            // Classic trick: without it, a menu of a non-activating window doesn't close on a click elsewhere.
             PInvoke.SetForegroundWindow(_hwnd);
             var cmd = PInvoke.TrackPopupMenu(
                 menu,
@@ -1388,7 +1388,7 @@ internal sealed unsafe class PanelWindow
                     SetEdge(DockEdge.Right);
                     break;
                 case CmdHide:
-                    // Уничтожит эту панель — дальше по стеку к её полям не обращаемся
+                    // Destroys this panel: from here on up the stack, don't touch its fields
                     _host.SetEnabled(_display.Device, false);
                     break;
                 case CmdSettings:

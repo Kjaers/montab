@@ -1,7 +1,5 @@
 # montab (Monitors Tabs)
 
-**EN** | [RU](README_RU.md)
-
 Half a dozen terminals, a few AI-agent sessions — in the taskbar they are all
 the same icon with the same label, and finding the right one means alt-tabbing
 through every single one. Windows has had hover thumbnails since Vista, but you
@@ -38,7 +36,7 @@ private memory with a panel on every monitor, ~0% CPU when idle.
 - Screen share protection: one click on the eye button blurs every window
   title except the row under the pointer.
 - Quick launch: the globe and folder buttons at the bottom open a new browser
-  window or File Explorer window right on that panel's screen.
+  window or a new File Explorer window.
 - Settings panel (cog at the bottom of each panel): dock side, width, UI scale,
   previews, magnifier and its delay, screen share protection, autostart,
   groups. Changes apply live and are saved.
@@ -69,8 +67,8 @@ private memory with a panel on every monitor, ~0% CPU when idle.
 | Click a group header | Collapse / expand the group |
 | Right click a group header | Menu: move the group up/down, collapse/expand, edit the group |
 | Click ✕ in a title | Close that window |
-| Globe button (bottom left, top row) | New window of your default browser, on this panel's screen |
-| Folder button (bottom right, top row) | New File Explorer window, on this panel's screen |
+| Globe button (bottom left, top row) | New window of your default browser |
+| Folder button (bottom right, top row) | New File Explorer window |
 | Eye button (bottom left) | Screen share protection: blur all titles except the hovered row |
 | Cog button (bottom right) | Settings panel (Esc, ✕ or a click elsewhere closes it; the wheel scrolls it if it doesn't fit) |
 | Mouse wheel | Scroll the list |

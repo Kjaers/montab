@@ -6,18 +6,18 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Montab.Core;
 
 /// <summary>
-/// Переключение foreground-окон с MRU-историей активации: клик по уже
-/// активному окну (и фокус после скрытия) идёт в последнее по истории
-/// открытое окно; скрытые в полоску исключаются фильтром.
+/// Switching the foreground window with an MRU activation history: a click on the
+/// already active window (and focus after hiding) goes to the most recently used
+/// open window; windows hidden as strips are excluded by a filter.
 /// </summary>
 internal sealed class SwitchController
 {
     const byte VkMenu = 0x12; // VK_MENU (Alt)
     const int MaxHistory = 32;
 
-    readonly List<HWND> _history = []; // голова — самое свежее foreground-окно
+    readonly List<HWND> _history = []; // head: the most recent foreground window
 
-    /// <summary>Фильтр целей автоперехода (панель исключает полоски: свёрнутые/погашенные).</summary>
+    /// <summary>Filter for automatic switch targets (the panel excludes strips: minimized/hidden).</summary>
     public Func<HWND, bool>? IsEligibleTarget { get; set; }
 
     public void OnForegroundChanged(HWND hwnd)
@@ -33,8 +33,8 @@ internal sealed class SwitchController
     public void Activate(HWND target) => ActivateCore(target);
 
     /// <summary>
-    /// Активирует последнее по истории открытое окно, пропуская указанное,
-    /// закрытые окна и всё, что не проходит фильтр (скрытые полоски).
+    /// Activates the most recent open window in the history, skipping the given one,
+    /// closed windows and anything the filter rejects (hidden strips).
     /// </summary>
     public void ActivateMostRecentExcept(HWND except)
     {
@@ -56,8 +56,8 @@ internal sealed class SwitchController
 
         if (!PInvoke.SetForegroundWindow(goal))
         {
-            // Панель не активируется (WS_EX_NOACTIVATE), поэтому система может
-            // держать foreground lock. Имитация нажатия Alt его снимает.
+            // The panel doesn't activate (WS_EX_NOACTIVATE), so the system may
+            // hold the foreground lock. A simulated Alt press lifts it.
             PInvoke.keybd_event(VkMenu, 0, 0, 0);
             PInvoke.keybd_event(VkMenu, 0, KEYBD_EVENT_FLAGS.KEYEVENTF_KEYUP, 0);
             PInvoke.SetForegroundWindow(goal);

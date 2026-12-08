@@ -7,9 +7,9 @@ using Windows.Win32.Graphics.Gdi;
 namespace Montab.App;
 
 /// <summary>
-/// Владелец приложения: один трекер окон на всю систему, по панели на каждый
-/// включённый монитор и иконка в трее. Пересобирает набор панелей, когда
-/// меняется конфигурация дисплеев или настройки.
+/// Owns the application: one window tracker for the whole system, a panel for each
+/// enabled display, and the tray icon. Rebuilds the set of panels when the display
+/// configuration or the settings change.
 /// </summary>
 internal sealed unsafe class PanelHost
 {
@@ -21,7 +21,7 @@ internal sealed unsafe class PanelHost
     readonly List<string> _stale = [];
     readonly HINSTANCE _hInstance;
     TrayIcon? _tray;
-    /// <summary>Быстрое «скрыть всё» из трея: панелей нет, но настройки мониторов целы.</summary>
+    /// <summary>Quick "hide all" from the tray: no panels, but the per-display settings are kept.</summary>
     bool _hidden;
 
     public PanelHost(Settings settings)
@@ -36,10 +36,10 @@ internal sealed unsafe class PanelHost
 
     public SwitchController Switch => _switch;
 
-    /// <summary>Мониторы системы слева направо — порядок пунктов в меню трея.</summary>
+    /// <summary>The system's displays from left to right: the order of the tray menu items.</summary>
     public IReadOnlyList<DisplayInfo> Displays => _displays;
 
-    /// <summary>Все панели временно скрыты (левый клик по иконке в трее).</summary>
+    /// <summary>All panels are hidden for now (left click on the tray icon).</summary>
     public bool Hidden => _hidden;
 
     public void Start()
@@ -50,8 +50,7 @@ internal sealed unsafe class PanelHost
         _tracker.ForegroundChanged += _switch.OnForegroundChanged;
         _tracker.ForegroundChanged += _ => UpdateActivatable();
         _tracker.ForegroundChanged += OnForegroundChanged;
-        _tracker.Added += OnWindowAdded;
-        // Автопереходы по истории не идут в свёрнутые окна
+        // Automatic switches through the history never go to minimized windows
         _switch.IsEligibleTarget = hwnd => _tracker.TryGet(hwnd, out var item) && !item.IsMinimized;
 
         RefreshDisplays();
@@ -67,42 +66,11 @@ internal sealed unsafe class PanelHost
             panel.UpdateActivatable();
     }
 
-    /// <summary>A window we launched from a footer button and still have to bring to its panel's screen.</summary>
-    (string ExeName, HMONITOR Monitor, long Deadline)? _awaited;
+    /// <summary>Footer globe: a new window of the default browser.</summary>
+    public void OpenBrowserWindow() => Launcher.StartBrowserWindow();
 
-    /// <summary>Footer globe: a new window of the default browser, on this panel's screen.</summary>
-    public void OpenBrowserWindow(PanelWindow panel)
-    {
-        if (Launcher.StartBrowserWindow() is { } exeName)
-            Await(exeName, panel);
-    }
-
-    /// <summary>Footer folder: a new File Explorer window, on this panel's screen.</summary>
-    public void OpenExplorerWindow(PanelWindow panel)
-    {
-        if (Launcher.StartExplorerWindow())
-            Await("explorer", panel);
-    }
-
-    void Await(string exeName, PanelWindow panel) =>
-        // Browsers can take a while to start cold; after that, a window of theirs is not ours to move
-        _awaited = (exeName, panel.Monitor, Environment.TickCount64 + 15_000);
-
-    void OnWindowAdded(WindowItem item)
-    {
-        if (_awaited is not { } awaited)
-            return;
-        if (Environment.TickCount64 > awaited.Deadline)
-        {
-            _awaited = null;
-            return;
-        }
-        if (!string.Equals(item.ExeName, awaited.ExeName, StringComparison.OrdinalIgnoreCase))
-            return;
-        _awaited = null;
-        Launcher.MoveToMonitor(item.Hwnd, awaited.Monitor);
-        _switch.Activate(item.Hwnd);
-    }
+    /// <summary>Footer folder: a new File Explorer window.</summary>
+    public void OpenExplorerWindow() => Launcher.StartExplorerWindow();
 
     void OnForegroundChanged(HWND foreground)
     {
@@ -116,12 +84,12 @@ internal sealed unsafe class PanelHost
             panel.Invalidate();
     }
 
-    /// <summary>Пересобирает набор панелей под текущие мониторы и настройки.</summary>
+    /// <summary>Rebuilds the set of panels for the current displays and settings.</summary>
     public void RefreshDisplays()
     {
         DisplayList.Enumerate(_displays);
 
-        // Монитор отключили, панель на нём выключили или скрыли всё — окно больше не нужно
+        // Display disconnected, its panel turned off, or everything hidden: the window is no longer needed
         _stale.Clear();
         foreach (var (device, _) in _panels)
         {
@@ -152,12 +120,12 @@ internal sealed unsafe class PanelHost
             }
         }
 
-        // Окна могли переехать вместе с изменившейся геометрией дисплеев
+        // Windows may have moved along with the changed display geometry
         _tracker.RefreshMonitors();
         _tray?.SyncIcon();
     }
 
-    /// <summary>Explorer перезапустился и забыл все appbar'ы — регистрируемся заново.</summary>
+    /// <summary>Explorer restarted and forgot every appbar: register again.</summary>
     public void ReregisterAppBars()
     {
         foreach (var panel in _panels.Values)
@@ -165,8 +133,8 @@ internal sealed unsafe class PanelHost
     }
 
     /// <summary>
-    /// Самолечение после гибернации/сброса work area: панель, под которую
-    /// залезла рабочая область, регистрируется заново. true — что-то чинили.
+    /// Self-healing after hibernation or a work area reset: a panel the work area
+    /// has crept under registers again. true: something was fixed.
     /// </summary>
     public bool HealAppBars()
     {
@@ -196,8 +164,8 @@ internal sealed unsafe class PanelHost
     }
 
     /// <summary>
-    /// Левый клик по иконке в трее: убрать/вернуть панели на всех мониторах.
-    /// Настройки мониторов не трогаются — при возврате всё как было.
+    /// Left click on the tray icon: hide/restore the panels on every display.
+    /// The per-display settings are untouched: on restore everything is as it was.
     /// </summary>
     public void ToggleHidden()
     {
@@ -208,7 +176,7 @@ internal sealed unsafe class PanelHost
     public void SetEnabled(string device, bool enabled)
     {
         var mon = _settings.For(device);
-        // Включение панели из меню — явная просьба её показать, снимает «скрыть всё»
+        // Turning a panel on from the menu is an explicit request to show it: lifts "hide all"
         bool unhide = enabled && _hidden;
         if (mon.Enabled == enabled && !unhide)
             return;
@@ -231,8 +199,8 @@ internal sealed unsafe class PanelHost
     }
 
     /// <summary>
-    /// Панель бросили на другой монитор: если он свободен — переезжаем туда,
-    /// у занятого своя панель уже есть, и трогать её незачем.
+    /// The panel was dropped on another display: if that one is free, move there;
+    /// an occupied one already has its own panel, and there is no reason to touch it.
     /// </summary>
     public void MovePanel(PanelWindow panel, HMONITOR target, int cursorX)
     {
