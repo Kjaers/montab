@@ -296,11 +296,7 @@ internal sealed unsafe class PanelWindow
                     break;
                 case PInvoke.ABN_FULLSCREENAPP:
                     // Полноэкранное приложение: уходим вниз z-order, потом возвращаемся.
-                    bool fullscreen = lParam.Value != 0;
-                    PInvoke.SetWindowPos(_hwnd, fullscreen ? BottomAnchor : ZAnchor(),
-                        0, 0, 0, 0,
-                        SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE |
-                        SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+                    SetFullscreenApp(lParam.Value != 0);
                     break;
             }
             return new LRESULT(0);
@@ -507,6 +503,45 @@ internal sealed unsafe class PanelWindow
 
     #region Позиционирование
 
+    /// <summary>
+    /// A fullscreen app is in front on this monitor (the shell said so, or we are bringing
+    /// one up): the panel waits at the bottom of the z-order instead of covering it.
+    /// </summary>
+    bool _fullscreenApp;
+
+    void SetFullscreenApp(bool on)
+    {
+        _fullscreenApp = on;
+        PInvoke.SetWindowPos(_hwnd, on ? BottomAnchor : ZAnchor(),
+            0, 0, 0, 0,
+            SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE |
+            SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+    }
+
+    /// <summary>The window covers this panel's whole monitor (fullscreen, not just maximized).</summary>
+    bool CoversMonitor(HWND hwnd)
+    {
+        if (!PInvoke.GetWindowRect(hwnd, out RECT r))
+            return false;
+        var m = _display.Rect;
+        // Chromium shrinks a fullscreen window it isn't showing in front by a pixel (so the
+        // taskbar may come over it): allow that slack
+        const int slack = 2;
+        return r.left <= m.left + slack && r.top <= m.top + slack &&
+               r.right >= m.right - slack && r.bottom >= m.bottom - slack;
+    }
+
+    /// <summary>
+    /// Focus moved. The shell's "fullscreen app gone" notice is the usual way back up; this
+    /// also covers a fullscreen app we lowered the panel for that the shell never reported.
+    /// </summary>
+    public void OnForegroundChanged(HWND foreground)
+    {
+        if (_fullscreenApp && _hwnd != default && !CoversMonitor(foreground)
+            && PInvoke.MonitorFromWindow(foreground, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL) == _display.Handle)
+            SetFullscreenApp(false);
+    }
+
     /// <summary>Пересогласовывает полосу appbar'а и ставит окно в полученный rect.</summary>
     void UpdatePosition()
     {
@@ -515,12 +550,20 @@ internal sealed unsafe class PanelWindow
         _updatingPosition = true;
         try
         {
-            var rc = _appBar.SetPos(_mon.Edge, PanelBand(), PanelWidth());
+            // The shell says "position changed" on every fullscreen switch and every taskbar
+            // show/hide; usually nothing changed for us. Re-reserving the same strip and
+            // re-placing the window then only makes the window coming to the front flicker.
+            PInvoke.GetWindowRect(_hwnd, out RECT current);
+            var rc = _appBar.SetPos(_mon.Edge, PanelBand(), PanelWidth(), current);
+            bool moved = rc.left != current.left || rc.top != current.top ||
+                         rc.right != current.right || rc.bottom != current.bottom;
             // MoveWindow недостаточно: бит WS_EX_TOPMOST может рассинхронизироваться
-            // с фактической z-позицией — переутверждаем topmost при каждом размещении.
-            PInvoke.SetWindowPos(_hwnd, ZAnchor(),
+            // с фактической z-позицией — переутверждаем topmost при каждом размещении
+            // (but never over a fullscreen app)
+            PInvoke.SetWindowPos(_hwnd, _fullscreenApp ? BottomAnchor : ZAnchor(),
                 rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
-                SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+                SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE |
+                (moved ? 0 : SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE));
             UpdateBottomInset(rc);
             UpdateClock(); // the strip may have appeared or gone
             SetDpi(PInvoke.GetDpiForWindow(_hwnd));
@@ -606,7 +649,13 @@ internal sealed unsafe class PanelWindow
     HWND ZAnchor()
     {
         var bar = AutoHideBar(PInvoke.ABE_BOTTOM);
-        return bar != default && bar != _hwnd ? bar : TopmostAnchor;
+        // While a fullscreen window is on the monitor the shell drops the taskbar out of
+        // the topmost band (it can sink to the very bottom); following it there would bury
+        // the panel under ordinary windows
+        bool barTopmost = bar != default &&
+            ((WINDOW_EX_STYLE)unchecked((uint)PInvoke.GetWindowLongPtr(bar, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE))
+                & WINDOW_EX_STYLE.WS_EX_TOPMOST) != 0;
+        return barTopmost && bar != _hwnd ? bar : TopmostAnchor;
     }
 
     /// <summary>The clock is on and there is an auto-hide taskbar strip to show it in.</summary>
@@ -1192,6 +1241,11 @@ internal sealed unsafe class PanelWindow
                 Minimize(item);
             return;
         }
+
+        // A fullscreen window would come up beneath the panel and only then see it drop
+        // away (on the shell's notice): lower the panel first so it never covers it
+        if (!item.IsMinimized && CoversMonitor(item.Hwnd))
+            SetFullscreenApp(true);
 
         // Activate restores a minimized window itself (SW_RESTORE)
         _switch.Activate(item.Hwnd);

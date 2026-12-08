@@ -49,6 +49,7 @@ internal sealed unsafe class PanelHost
         _tracker.Changed += OnTrackerChanged;
         _tracker.ForegroundChanged += _switch.OnForegroundChanged;
         _tracker.ForegroundChanged += _ => UpdateActivatable();
+        _tracker.ForegroundChanged += OnForegroundChanged;
         // Автопереходы по истории не идут в свёрнутые окна
         _switch.IsEligibleTarget = hwnd => _tracker.TryGet(hwnd, out var item) && !item.IsMinimized;
 
@@ -63,6 +64,12 @@ internal sealed unsafe class PanelHost
     {
         foreach (var panel in _panels.Values)
             panel.UpdateActivatable();
+    }
+
+    void OnForegroundChanged(HWND foreground)
+    {
+        foreach (var panel in _panels.Values)
+            panel.OnForegroundChanged(foreground);
     }
 
     void OnTrackerChanged()
