@@ -17,6 +17,15 @@ private memory with a panel on every monitor, ~0% CPU when idle.
 
 ![montab: a panel docked to the right edge, live previews on top, minimized windows as strips below](assets/screenshot-montab.png)
 
+## Install
+
+1. Download `montab.exe` from the [latest release](https://github.com/Kjaers/montab/releases/latest).
+   It isn't code-signed, so SmartScreen may warn: **More info → Run anyway**.
+2. Put it somewhere it can stay, e.g. `%LOCALAPPDATA%\Programs\montab\` (not Downloads).
+3. Run it, open settings (the cog at the bottom of a panel) and turn on **Start with Windows**.
+
+To update, close montab from the tray menu, replace `montab.exe` with the new one and run it.
+
 ## Features
 
 - A panel on every monitor, listing only that monitor's windows (drag a window
@@ -95,7 +104,8 @@ whole setup (groups, scale, panels…) comes with them.
 Whenever `montab.settings.json` sits next to the exe at startup, montab is in
 portable mode. Turning it off moves the settings back to `%APPDATA%\montab`
 and removes that file. The exe's folder must be writable (not Program Files).
-"Start with Windows" is per PC: it records where the exe was when you enabled it.
+"Start with Windows" is per PC. It starts the exe you last ran: if you move montab
+or save a new version somewhere else, running it once updates the startup entry.
 
 ## Browser preview freezes?
 

@@ -11,6 +11,8 @@ PInvoke.CreateMutex(null, true, "montab.single-instance");
 if (Marshal.GetLastPInvokeError() == (int)WIN32_ERROR.ERROR_ALREADY_EXISTS)
     return;
 
+Autostart.Refresh();
+
 var host = new PanelHost(Settings.Load());
 host.Start();
 
