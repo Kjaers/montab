@@ -356,6 +356,8 @@ internal sealed unsafe class SettingsWindow
         _rows.Add(new ToggleRow(Strings.ScreenShareProtection, () => settings.ScreenShareProtection,
             _host.SetScreenShareProtection));
         _rows.Add(new ToggleRow(Strings.ShowClock, () => settings.ShowClock, _host.SetShowClock));
+        _rows.Add(new ToggleRow(Strings.HideTaskbar, () => settings.HideTaskbar, _host.SetHideTaskbar));
+        _rows.Add(new HintRow(() => Strings.HideTaskbarHint));
         _rows.Add(new ToggleRow(Strings.Autostart, Autostart.IsEnabled, _ => Autostart.Toggle()));
         _rows.Add(new ToggleRow(Strings.PortableMode, () => Settings.IsPortable,
             on => _portableFailed = !_host.SetPortable(on)));

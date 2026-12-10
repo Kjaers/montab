@@ -26,6 +26,12 @@ internal static class Program
         Autostart.Refresh();
 
         var host = new PanelHost(Settings.Load());
+        // A crash must not leave the Windows taskbar hidden
+        AppDomain.CurrentDomain.UnhandledException += (_, _) =>
+        {
+            if (host.Settings.HideTaskbar)
+                Taskbar.SetVisible(true);
+        };
         host.Start();
 
         while (PInvoke.GetMessage(out MSG msg, default, 0, 0))

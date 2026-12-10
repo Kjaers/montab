@@ -262,7 +262,9 @@ internal sealed unsafe class Renderer : IDisposable
         PInvoke.FillRect(_memDc, in bar, _bgBrush);
 
         PInvoke.SelectObject(_memDc, (HGDIOBJ)_iconFont.Value);
-        // Segoe MDL2 Assets: E774 = Globe, ED25 = OpenFolderHorizontal
+        // Segoe MDL2 Assets: F0E2 = four squares (Start), E774 = Globe, ED25 = OpenFolderHorizontal
+        DrawFooterButton(LayoutEngine.FooterButtonRect(client, _footer, FooterButton.Start),
+            "\uF0E2", hover == FooterButton.Start, active: false);
         DrawFooterButton(LayoutEngine.FooterButtonRect(client, _footer, FooterButton.Browser),
             "\uE774", hover == FooterButton.Browser, active: false);
         DrawFooterButton(LayoutEngine.FooterButtonRect(client, _footer, FooterButton.Explorer),

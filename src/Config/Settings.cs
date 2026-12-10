@@ -130,6 +130,15 @@ internal sealed class Settings
     /// <summary>Date and time in the empty strip an auto-hide taskbar leaves below the panel.</summary>
     public bool ShowClock { get; set; } = true;
 
+    /// <summary>
+    /// Keep the Windows taskbar hidden (no sliding in over windows); Start is in montab's
+    /// footer. It is set to auto-hide so it reserves no screen space while hidden.
+    /// </summary>
+    public bool HideTaskbar { get; set; }
+
+    /// <summary>montab switched the taskbar to auto-hide for <see cref="HideTaskbar"/>, so it switches it back.</summary>
+    public bool TaskbarAutoHideByMontab { get; set; }
+
     /// <summary>Show windows in groups (by program) instead of one flat list.</summary>
     public bool Grouping { get; set; } = true;
 
@@ -362,6 +371,8 @@ internal sealed class Settings
                 case "ScreenShareProtection": settings.ScreenShareProtection = json.ReadBool(); break;
                 case "ShowClock": settings.ShowClock = json.ReadBool(); break;
                 case "Grouping": settings.Grouping = json.ReadBool(); break;
+                case "HideTaskbar": settings.HideTaskbar = json.ReadBool(); break;
+                case "TaskbarAutoHideByMontab": settings.TaskbarAutoHideByMontab = json.ReadBool(); break;
                 case "Groups":
                     settings.Groups = [];
                     json.Expect('[');
@@ -496,6 +507,8 @@ internal sealed class Settings
         JsonWriter.AppendNumber(sb, HoverMagnifierDelayMs);
         sb.Append(",\r\n  \"ScreenShareProtection\": ").Append(ScreenShareProtection ? "true" : "false");
         sb.Append(",\r\n  \"ShowClock\": ").Append(ShowClock ? "true" : "false");
+        sb.Append(",\r\n  \"HideTaskbar\": ").Append(HideTaskbar ? "true" : "false");
+        sb.Append(",\r\n  \"TaskbarAutoHideByMontab\": ").Append(TaskbarAutoHideByMontab ? "true" : "false");
         sb.Append(",\r\n  \"Grouping\": ").Append(Grouping ? "true" : "false");
         sb.Append(",\r\n  \"Groups\": [");
         for (int i = 0; i < Groups.Count; i++)

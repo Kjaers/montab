@@ -52,10 +52,12 @@ internal sealed unsafe class PanelHost
         _tracker.ForegroundChanged += OnForegroundChanged;
         _tracker.Added += OnWindowAdded;
         _tracker.Destroyed += OnWindowDestroyed;
+        _tracker.Shown += OnWindowShown;
         _tracker.TitleChanged += OnTitleChanged;
         // Automatic switches through the history never go to minimized windows
         _switch.IsEligibleTarget = hwnd => _tracker.TryGet(hwnd, out var item) && !item.IsMinimized;
 
+        ApplyTaskbar();
         RefreshDisplays();
         _tracker.ExpandByDefault = _settings.ExpandByDefault;
         _tracker.Start();
@@ -92,6 +94,8 @@ internal sealed unsafe class PanelHost
     public void RefreshDisplays()
     {
         DisplayList.Enumerate(_displays);
+        if (_settings.HideTaskbar)
+            Taskbar.SetVisible(false); // a newly connected display may bring its own taskbar
 
         // Display disconnected, its panel turned off, or everything hidden: the window is no longer needed
         _stale.Clear();
@@ -132,6 +136,7 @@ internal sealed unsafe class PanelHost
     /// <summary>Explorer restarted and forgot every appbar: register again.</summary>
     public void ReregisterAppBars()
     {
+        ApplyTaskbar(); // Explorer restarted: a brand-new taskbar
         foreach (var panel in _panels.Values)
             panel.ReregisterAppBar();
     }
@@ -257,6 +262,56 @@ internal sealed unsafe class PanelHost
         _settings.Save();
         foreach (var panel in _panels.Values)
             panel.UpdateClock();
+        RefitPanels(); // with the taskbar hidden, the strip exists only for the clock
+    }
+
+    /// <summary>Settings toggle: keep the Windows taskbar hidden, or bring it back.</summary>
+    public void SetHideTaskbar(bool hide)
+    {
+        _settings.HideTaskbar = hide;
+        ApplyTaskbar();
+        _settings.Save();
+        foreach (var panel in _panels.Values)
+            panel.Relayout(); // the bottom strip and z-order follow the taskbar
+    }
+
+    /// <summary>
+    /// Hide the taskbar (switching it to auto-hide first, so it reserves no screen space), or
+    /// restore it. Run at start, when Explorer restarts and when displays change.
+    /// </summary>
+    void ApplyTaskbar()
+    {
+        if (!_settings.HideTaskbar)
+        {
+            RestoreTaskbar();
+            return;
+        }
+        if (!Taskbar.AutoHide)
+        {
+            Taskbar.AutoHide = true;
+            _settings.TaskbarAutoHideByMontab = true;
+            _settings.Save();
+        }
+        Taskbar.SetVisible(false);
+    }
+
+    /// <summary>The taskbar as the user had it: shown, and auto-hide only if they chose it.</summary>
+    public void RestoreTaskbar()
+    {
+        Taskbar.SetVisible(true);
+        if (_settings.TaskbarAutoHideByMontab)
+        {
+            Taskbar.AutoHide = false;
+            _settings.TaskbarAutoHideByMontab = false;
+            _settings.Save();
+        }
+    }
+
+    /// <summary>Explorer shows its taskbar again now and then (Win key, notifications): hide it again.</summary>
+    void OnWindowShown(HWND hwnd)
+    {
+        if (_settings.HideTaskbar && Taskbar.IsTaskbar(hwnd))
+            PInvoke.ShowWindowAsync(hwnd, Windows.Win32.UI.WindowsAndMessaging.SHOW_WINDOW_CMD.SW_HIDE);
     }
 
     /// <summary>Portable mode on/off; false if the new location couldn't be written.</summary>
@@ -658,6 +713,8 @@ internal sealed unsafe class PanelHost
 
     public void Exit()
     {
+        if (_settings.HideTaskbar)
+            RestoreTaskbar(); // the setting stays on: hidden again when montab next starts
         _settings.Save();
         CloseSettings();
 

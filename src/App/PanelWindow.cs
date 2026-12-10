@@ -625,6 +625,8 @@ internal sealed unsafe class PanelWindow
     /// <summary>The auto-hide taskbar on the given top/bottom edge of this monitor; default if none.</summary>
     HWND AutoHideBar(uint edge)
     {
+        if (_host.Settings.HideTaskbar)
+            return default; // hidden for good: it takes no slot and anchors nothing
         var abd = new Windows.Win32.UI.Shell.APPBARDATA
         {
             cbSize = (uint)sizeof(Windows.Win32.UI.Shell.APPBARDATA),
@@ -632,7 +634,30 @@ internal sealed unsafe class PanelWindow
             rc = _display.Rect,
         };
         nuint bar = PInvoke.SHAppBarMessage(PInvoke.ABM_GETAUTOHIDEBAREX, ref abd);
-        return bar == 0 ? default : new HWND((nint)bar);
+        if (bar != 0)
+            return new HWND((nint)bar);
+
+        // Some Windows builds stop answering that query although the taskbar does auto-hide:
+        // find it by its own window, on this monitor, along the asked edge
+        if (!Taskbar.AutoHide)
+            return default;
+        foreach (var taskbar in Taskbar.Windows())
+        {
+            if (PInvoke.GetWindowRect(taskbar, out RECT r) &&
+                PInvoke.MonitorFromRect(in r, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST) == _display.Handle &&
+                EdgeOf(r) == edge)
+                return taskbar;
+        }
+        return default;
+    }
+
+    /// <summary>Which edge of this monitor a (possibly slid-out) taskbar belongs to.</summary>
+    uint EdgeOf(RECT bar)
+    {
+        var m = _display.Rect;
+        if (bar.right - bar.left >= bar.bottom - bar.top)
+            return (bar.top + bar.bottom) / 2 > (m.top + m.bottom) / 2 ? PInvoke.ABE_BOTTOM : PInvoke.ABE_TOP;
+        return (bar.left + bar.right) / 2 > (m.left + m.right) / 2 ? PInvoke.ABE_RIGHT : PInvoke.ABE_LEFT;
     }
 
     /// <summary>Height of an auto-hide taskbar on the given top/bottom edge of this monitor; 0 if none.</summary>
@@ -682,11 +707,22 @@ internal sealed unsafe class PanelWindow
     }
 
     /// <summary>Empty strip at the bottom of the panel where a bottom auto-hide taskbar pops up.</summary>
-    void UpdateBottomInset(RECT panel)
+    void UpdateBottomInset(RECT panel) => _bottomInsetPx = BottomSlot(panel);
+
+    /// <summary>
+    /// Height of the strip kept at the bottom of the panel: the auto-hide taskbar's slot, or,
+    /// with the taskbar hidden, a taskbar-high strip just for the clock (none if the clock is off).
+    /// </summary>
+    int BottomSlot(RECT panel)
     {
+        if (_host.Settings.HideTaskbar)
+            return _host.Settings.ShowClock ? LayoutEngine.Scale(HiddenTaskbarClockLogical, SystemDpi) : 0;
         int thickness = AutoHideBarThickness(PInvoke.ABE_BOTTOM);
-        _bottomInsetPx = thickness == 0 ? 0 : Math.Max(0, panel.bottom - (_display.Rect.bottom - thickness));
+        return thickness == 0 ? 0 : Math.Max(0, panel.bottom - (_display.Rect.bottom - thickness));
     }
+
+    /// <summary>The clock strip's height with the taskbar hidden: as tall as the taskbar.</summary>
+    const int HiddenTaskbarClockLogical = 48;
 
     /// <summary>
     /// The panel's height no longer matches its strip, or an auto-hide taskbar appeared or
@@ -697,9 +733,7 @@ internal sealed unsafe class PanelWindow
         if (_hwnd == default || _resizing || !PInvoke.GetWindowRect(_hwnd, out RECT wnd))
             return false;
         var band = PanelBand();
-        int thickness = AutoHideBarThickness(PInvoke.ABE_BOTTOM);
-        int inset = thickness == 0 ? 0 : Math.Max(0, wnd.bottom - (_display.Rect.bottom - thickness));
-        return wnd.top != band.top || wnd.bottom != band.bottom || inset != _bottomInsetPx;
+        return wnd.top != band.top || wnd.bottom != band.bottom || BottomSlot(wnd) != _bottomInsetPx;
     }
 
     /// <summary>
@@ -1201,6 +1235,9 @@ internal sealed unsafe class PanelWindow
                 return;
             case FooterButton.Settings:
                 _host.ToggleSettings(this);
+                return;
+            case FooterButton.Start:
+                Taskbar.OpenStart();
                 return;
             case FooterButton.Browser:
                 _host.OpenBrowserWindow();

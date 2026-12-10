@@ -270,6 +270,13 @@ IDispatch
 GetAncestor
 GetProcessTimes
 
+// hide the Windows taskbar; Start button
+ShowWindowAsync
+FindWindowExW
+ABM_GETSTATE
+ABM_SETSTATE
+WM_SYSCOMMAND
+
 // clock in the auto-hide taskbar strip (user locale formatting)
 GetTimeFormatEx
 GetDateFormatEx

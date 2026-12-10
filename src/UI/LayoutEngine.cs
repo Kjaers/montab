@@ -5,7 +5,7 @@ using Windows.Win32.Foundation;
 namespace Montab.UI;
 
 /// <summary>
-/// Footer buttons, two rows of two: new browser window | new File Explorer window on top,
+/// Footer buttons: Start | new browser window | new File Explorer window on top,
 /// screen share protection | settings below.
 /// </summary>
 internal enum FooterButton
@@ -15,6 +15,7 @@ internal enum FooterButton
     Settings,
     Browser,
     Explorer,
+    Start,
 }
 
 internal readonly struct LayoutItem(WindowItem window, RECT bounds, RECT preview, RECT label, bool isStrip,
@@ -194,25 +195,39 @@ internal sealed class LayoutEngine
     /// <summary>Footer button under the point (it must be inside the footer).</summary>
     public static FooterButton FooterButtonAt(RECT client, int footerPx, int x, int y)
     {
-        bool left = x < (client.left + client.right) / 2;
-        bool topRow = y < client.bottom - footerPx / 2;
-        return topRow
-            ? left ? FooterButton.Browser : FooterButton.Explorer
-            : left ? FooterButton.Privacy : FooterButton.Settings;
+        if (y < client.bottom - footerPx / 2)
+        {
+            int third = (client.right - client.left) / 3;
+            return x < client.left + third ? FooterButton.Start
+                : x < client.left + 2 * third ? FooterButton.Browser
+                : FooterButton.Explorer;
+        }
+        return x < (client.left + client.right) / 2 ? FooterButton.Privacy : FooterButton.Settings;
     }
 
     public static RECT FooterButtonRect(RECT client, int footerPx, FooterButton button)
     {
-        int mid = (client.left + client.right) / 2;
         int split = client.bottom - footerPx / 2;
-        bool topRow = button is FooterButton.Browser or FooterButton.Explorer;
-        bool left = button is FooterButton.Browser or FooterButton.Privacy;
+        if (button is FooterButton.Start or FooterButton.Browser or FooterButton.Explorer)
+        {
+            int third = (client.right - client.left) / 3;
+            int column = button == FooterButton.Start ? 0 : button == FooterButton.Browser ? 1 : 2;
+            return new RECT
+            {
+                left = client.left + column * third,
+                right = column == 2 ? client.right : client.left + (column + 1) * third,
+                top = client.bottom - footerPx,
+                bottom = split,
+            };
+        }
+        int mid = (client.left + client.right) / 2;
+        bool left = button == FooterButton.Privacy;
         return new RECT
         {
             left = left ? client.left : mid,
             right = left ? mid : client.right,
-            top = topRow ? client.bottom - footerPx : split,
-            bottom = topRow ? split : client.bottom,
+            top = split,
+            bottom = client.bottom,
         };
     }
 

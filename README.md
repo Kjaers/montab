@@ -49,8 +49,8 @@ To update, close montab from the tray menu, replace `montab.exe` with the new on
   header's right-click menu. Everything else goes to Ungrouped.
 - Screen share protection: one click on the eye button blurs every window
   title except the row under the pointer.
-- Quick launch: the globe and folder buttons at the bottom open a new browser
-  window or a new File Explorer window.
+- Quick launch: the buttons at the bottom open Start, a new browser window or a
+  new File Explorer window.
 - Settings panel (cog at the bottom of each panel): dock side, width, UI scale,
   previews, magnifier and its delay, screen share protection, autostart,
   groups. Changes apply live and are saved.
@@ -65,6 +65,11 @@ To update, close montab from the tray menu, replace `montab.exe` with the new on
   of the panel is kept free and the taskbar slides over it. While the taskbar
   is hidden, that strip shows the time and date (in your regional format;
   "Clock when taskbar hides" in settings turns it off).
+- Hide the Windows taskbar (setting): it stays hidden for good, so it never
+  slides in over windows or shifts them. Start is the four-squares button at the
+  bottom of montab (or the Windows key), and the clock stays at the bottom of each
+  panel. Tray icons can't be reached while it's hidden; turning the setting off
+  or exiting montab brings the taskbar back.
 - Settings are stored in `%APPDATA%\montab\settings.json` (per monitor: edge,
   width, whether the panel is shown; plus the global settings and groups) and
   saved crash-safely: a crash mid-save can't corrupt the file.
@@ -82,8 +87,9 @@ To update, close montab from the tray menu, replace `montab.exe` with the new on
 | Click a group header | Collapse / expand the group |
 | Right click a group header | Menu: move the group up/down, collapse/expand, edit the group |
 | Click ✕ in a title | Close that window |
-| Globe button (bottom left, top row) | New window of your default browser |
-| Folder button (bottom right, top row) | New File Explorer window |
+| Four-squares button (bottom, top row left) | Open Start (works with the taskbar hidden) |
+| Globe button (bottom, top row middle) | New window of your default browser |
+| Folder button (bottom, top row right) | New File Explorer window |
 | Eye button (bottom left) | Screen share protection: blur all titles except the hovered row |
 | Cog button (bottom right) | Settings panel (Esc, ✕ or a click elsewhere closes it; the wheel scrolls it if it doesn't fit) |
 | Mouse wheel | Scroll the list |

@@ -22,6 +22,11 @@ internal static class Strings
     public const string ShowClock = "Clock when taskbar hides";
     public const string MagnifierDelay = "Magnifier delay";
     public const string ScreenShareProtection = "Screen share protection";
+    public const string HideTaskbar = "Hide the Windows taskbar";
+    public const string HideTaskbarHint =
+        "The taskbar stays hidden: it never slides in or covers windows. Start is the four-squares " +
+        "button at the bottom of montab (or the Windows key). Tray icons can't be reached while it's " +
+        "hidden. Turn this off or exit montab to bring the taskbar back.";
 
     // Portable mode
     public const string PortableMode = "Portable mode";

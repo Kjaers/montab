@@ -50,6 +50,9 @@ internal sealed unsafe class WindowTracker : IDisposable
     /// <summary>A top-level window was destroyed (listed or not: most are hidden before they go).</summary>
     public event Action<HWND>? Destroyed;
 
+    /// <summary>Any top-level window was shown (listed or not), e.g. the taskbar coming back.</summary>
+    public event Action<HWND>? Shown;
+
     /// <summary>A listed window's title changed.</summary>
     public event Action<WindowItem>? TitleChanged;
 
@@ -143,6 +146,8 @@ internal sealed unsafe class WindowTracker : IDisposable
 
             case PInvoke.EVENT_OBJECT_SHOW:
             case PInvoke.EVENT_OBJECT_UNCLOAKED:
+                if (ev == PInvoke.EVENT_OBJECT_SHOW)
+                    Shown?.Invoke(hwnd);
                 TryAdd(hwnd);
                 break;
 
