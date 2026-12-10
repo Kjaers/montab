@@ -71,40 +71,21 @@ internal sealed class GroupSettings
 }
 
 /// <summary>
-/// A name the user gave a window, kept as a rule so it outlives the window: windows of
-/// <see cref="App"/> whose title contains <see cref="TitleContains"/> are shown as
-/// <see cref="Name"/>. An empty <see cref="TitleContains"/> names every window of the program.
+/// A name the user gave a window (Shift+right-click a row → Rename…). It belongs to that
+/// window: its handle, process id and the process's start time together pick it out, and
+/// they survive a montab restart, though not the window closing. A File Explorer window also
+/// carries the folder its active tab shows (updated as it navigates), so the name comes back
+/// when Explorer reopens that folder, e.g. after Windows restarts.
 /// </summary>
 internal sealed class WindowName
 {
-    /// <summary>Program: exe file name without ".exe", matched case-insensitively.</summary>
-    public string App { get; set; } = "";
-    public string TitleContains { get; set; } = "";
     public string Name { get; set; } = "";
-
-    public bool Matches(string exeName, string title) =>
-        Name.Length > 0 && exeName.Length > 0 &&
-        string.Equals(App, exeName, StringComparison.OrdinalIgnoreCase) &&
-        (TitleContains.Length == 0 || title.Contains(TitleContains, StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>
-    /// The part of a title that names what's open, for a new rule: titles read like
-    /// "file - project - Visual Studio Code" or "Downloads - File Explorer", so it's the
-    /// segment before the program's name ("project", "Downloads"), or the whole title.
-    /// </summary>
-    public static string SuggestKey(string title)
-    {
-        var parts = title.Split([" - ", " — ", " – "],
-            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        for (int i = 0; i < parts.Length; i++)
-            parts[i] = parts[i].TrimStart('●', '*', ' '); // unsaved-changes markers
-        return parts.Length switch
-        {
-            >= 3 => parts[^2],
-            >= 1 => parts[0],
-            _ => title.Trim(),
-        };
-    }
+    public long Hwnd { get; set; }
+    public uint ProcessId { get; set; }
+    /// <summary>The process's creation time (FILETIME); a reused process id won't match it.</summary>
+    public long ProcessStart { get; set; }
+    /// <summary>File Explorer only: the shell's parsing name of the folder shown; empty otherwise.</summary>
+    public string Folder { get; set; } = "";
 }
 
 internal sealed class Settings
@@ -155,7 +136,7 @@ internal sealed class Settings
     /// <summary>Groups in priority order (top of the panel first), including the one Ungrouped entry.</summary>
     public List<GroupSettings> Groups { get; set; } = DefaultGroups();
 
-    /// <summary>Names given to windows (Shift+right-click a row → Rename…); the first match wins.</summary>
+    /// <summary>Names given to windows (Shift+right-click a row → Rename…).</summary>
     public List<WindowName> WindowNames { get; set; } = [];
 
     public static List<GroupSettings> DefaultGroups() =>
@@ -394,9 +375,9 @@ internal sealed class Settings
                     bool firstName = true;
                     while (json.NextElement(']', ref firstName))
                     {
-                        var rule = ParseWindowName(ref json);
-                        if (rule.Name.Length > 0 && rule.App.Length > 0)
-                            settings.WindowNames.Add(rule);
+                        var name = ParseWindowName(ref json);
+                        if (name.Name.Length > 0 && (name.Hwnd != 0 || name.Folder.Length > 0))
+                            settings.WindowNames.Add(name);
                     }
                     break;
                 default: json.SkipValue(); break;
@@ -456,20 +437,22 @@ internal sealed class Settings
 
     static WindowName ParseWindowName(ref JsonReader json)
     {
-        var rule = new WindowName();
+        var name = new WindowName();
         json.Expect('{');
         bool first = true;
         while (json.NextElement('}', ref first))
         {
             switch (json.ReadPropertyName())
             {
-                case "App": rule.App = GroupSettings.NormalizeApp(json.ReadString()); break;
-                case "TitleContains": rule.TitleContains = json.ReadString(); break;
-                case "Name": rule.Name = json.ReadString(); break;
+                case "Name": name.Name = json.ReadString(); break;
+                case "Hwnd": name.Hwnd = json.ReadInt64(); break;
+                case "ProcessId": name.ProcessId = (uint)json.ReadInt64(); break;
+                case "ProcessStart": name.ProcessStart = json.ReadInt64(); break;
+                case "Folder": name.Folder = json.ReadString(); break;
                 default: json.SkipValue(); break;
             }
         }
-        return rule;
+        return name;
     }
 
     static DockEdge ParseEdge(ref JsonReader json)
@@ -536,16 +519,18 @@ internal sealed class Settings
         sb.Append(Groups.Count > 0 ? "\r\n  ]" : "]");
         sb.Append(",\r\n  \"WindowNames\": [");
         int names = 0;
-        foreach (var rule in WindowNames)
+        foreach (var name in WindowNames)
         {
-            if (rule.Name.Length == 0 || rule.App.Length == 0)
-                continue; // a rename that was cleared: nothing to keep
-            sb.Append(names++ == 0 ? "\r\n    {\r\n      \"App\": " : ",\r\n    {\r\n      \"App\": ");
-            JsonWriter.AppendString(sb, rule.App);
-            sb.Append(",\r\n      \"TitleContains\": ");
-            JsonWriter.AppendString(sb, rule.TitleContains);
-            sb.Append(",\r\n      \"Name\": ");
-            JsonWriter.AppendString(sb, rule.Name);
+            if (name.Name.Length == 0)
+                continue;
+            sb.Append(names++ == 0 ? "\r\n    {\r\n      \"Name\": " : ",\r\n    {\r\n      \"Name\": ");
+            JsonWriter.AppendString(sb, name.Name);
+            // Written as plain integers (a FILETIME needs all 64 bits; JsonWriter's numbers are doubles)
+            sb.Append(",\r\n      \"Hwnd\": ").Append(name.Hwnd);
+            sb.Append(",\r\n      \"ProcessId\": ").Append(name.ProcessId);
+            sb.Append(",\r\n      \"ProcessStart\": ").Append(name.ProcessStart);
+            sb.Append(",\r\n      \"Folder\": ");
+            JsonWriter.AppendString(sb, name.Folder);
             sb.Append("\r\n    }");
         }
         sb.Append(names > 0 ? "\r\n  ]" : "]");

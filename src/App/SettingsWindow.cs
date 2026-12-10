@@ -177,8 +177,8 @@ internal sealed unsafe class SettingsWindow
     readonly PanelWindow _panel;
     readonly HINSTANCE _hInstance;
     readonly List<Row> _rows = [];
-    /// <summary>null: the main page; a <see cref="GroupSettings"/> or <see cref="WindowName"/>: its page.</summary>
-    object? _page;
+    /// <summary>null — the main page; otherwise that group's page.</summary>
+    GroupSettings? _page;
     HWND _hwnd;
     uint _dpi;
     HFONT _font, _titleFont, _smallFont;
@@ -197,7 +197,7 @@ internal sealed unsafe class SettingsWindow
     /// <summary>The panel this flyout belongs to (its display's settings are shown).</summary>
     public PanelWindow Panel => _panel;
 
-    public SettingsWindow(PanelHost host, PanelWindow panel, HINSTANCE hInstance, object? page = null)
+    public SettingsWindow(PanelHost host, PanelWindow panel, HINSTANCE hInstance, GroupSettings? page = null)
     {
         _host = host;
         _panel = panel;
@@ -224,8 +224,6 @@ internal sealed unsafe class SettingsWindow
         Place();
         PInvoke.ShowWindow(_hwnd, SHOW_WINDOW_CMD.SW_SHOW);
         PInvoke.SetForegroundWindow(_hwnd);
-        if (page is WindowName)
-            FocusFirstEdit(); // renaming: type the new name straight away
     }
 
     static void EnsureClass(HINSTANCE hInstance)
@@ -297,10 +295,8 @@ internal sealed unsafe class SettingsWindow
         _hoverRow = null;
         _dragging = null;
 
-        if (_page is GroupSettings group)
+        if (_page is { } group)
             BuildGroupRows(group);
-        else if (_page is WindowName rule)
-            BuildWindowNameRows(rule);
         else
             BuildMainRows();
 
@@ -313,7 +309,7 @@ internal sealed unsafe class SettingsWindow
         }
     }
 
-    void ShowPage(object? page, bool focusName = false)
+    void ShowPage(GroupSettings? page, bool focusName = false)
     {
         _page = page;
         _scroll = 0;
@@ -379,41 +375,9 @@ internal sealed unsafe class SettingsWindow
         }
         _rows.Add(new LinkRow(() => Strings.AddGroup, null, () => ShowPage(_host.AddGroup(), focusName: true)));
 
-        if (settings.WindowNames.Count > 0)
-        {
-            _rows.Add(new SectionRow(Strings.WindowNamesSection));
-            foreach (var rule in settings.WindowNames)
-            {
-                var r = rule;
-                _rows.Add(new LinkRow(() => r.Name.Length > 0 ? r.Name : r.TitleContains,
-                    () => Strings.WindowNameSummary(r), () => ShowPage(r), chevron: true));
-            }
-        }
-
         _rows.Add(new HintRow(() => Strings.SettingsHint));
     }
 
-    /// <summary>A window name: what to show, and which windows of the program it applies to.</summary>
-    void BuildWindowNameRows(WindowName rule)
-    {
-        _rows.Add(new LinkRow(() => Strings.BackToSettings, null, () => ShowPage(null)));
-        _rows.Add(new EditRow(Strings.GroupNameLabel, () => rule.Name, text =>
-        {
-            rule.Name = text.Trim();
-            _host.WindowNamesChanged();
-        }));
-        _rows.Add(new EditRow(Strings.TitleContains, () => rule.TitleContains, text =>
-        {
-            rule.TitleContains = text.Trim();
-            _host.WindowNamesChanged();
-        }));
-        _rows.Add(new HintRow(() => Strings.WindowNameHint(rule.App)));
-        _rows.Add(new LinkRow(() => Strings.RemoveName, null, () =>
-        {
-            _host.RemoveWindowName(rule);
-            ShowPage(null);
-        }, danger: true));
-    }
 
     void BuildGroupRows(GroupSettings group)
     {
@@ -1156,13 +1120,7 @@ internal sealed unsafe class SettingsWindow
 
             int pad = S(PadLogical);
             var title = new RECT { left = pad, top = 0, right = _closeRect.left, bottom = _closeRect.bottom };
-            string heading = _page switch
-            {
-                GroupSettings group => Strings.GroupName(group),
-                WindowName => Strings.WindowNameTitle,
-                _ => Strings.SettingsTitle,
-            };
-            Text(dc, heading, title, _titleFont, TextColor,
+            Text(dc, _page is { } group ? Strings.GroupName(group) : Strings.SettingsTitle, title, _titleFont, TextColor,
                 DRAW_TEXT_FORMAT.DT_SINGLELINE | DRAW_TEXT_FORMAT.DT_VCENTER | DRAW_TEXT_FORMAT.DT_END_ELLIPSIS);
             if (_closeHover)
                 Fill(dc, _closeRect, CloseHover);

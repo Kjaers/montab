@@ -50,6 +50,9 @@ internal sealed unsafe class PanelHost
         _tracker.ForegroundChanged += _switch.OnForegroundChanged;
         _tracker.ForegroundChanged += _ => UpdateActivatable();
         _tracker.ForegroundChanged += OnForegroundChanged;
+        _tracker.Added += OnWindowAdded;
+        _tracker.Destroyed += OnWindowDestroyed;
+        _tracker.TitleChanged += OnTitleChanged;
         // Automatic switches through the history never go to minimized windows
         _switch.IsEligibleTarget = hwnd => _tracker.TryGet(hwnd, out var item) && !item.IsMinimized;
 
@@ -57,6 +60,7 @@ internal sealed unsafe class PanelHost
         _tracker.ExpandByDefault = _settings.ExpandByDefault;
         _tracker.Start();
         _switch.OnForegroundChanged(_tracker.ForegroundWindow);
+        BindWindowNames();
     }
 
     /// <summary>Panels accept activation only while a shell flyout has the foreground.</summary>
@@ -80,7 +84,6 @@ internal sealed unsafe class PanelHost
 
     void OnTrackerChanged()
     {
-        ApplyWindowNames();
         foreach (var panel in _panels.Values)
             panel.Invalidate();
     }
@@ -322,59 +325,249 @@ internal sealed unsafe class PanelHost
         GroupsChanged();
     }
 
-    /// <summary>Give every tracked window the name of the first rule that matches it (or none).</summary>
-    void ApplyWindowNames()
+
+    #region Window names
+
+    /// <summary>Names attached to open windows.</summary>
+    readonly Dictionary<HWND, WindowName> _named = [];
+    /// <summary>Explorer windows whose folder to look up once the current event is handled.</summary>
+    readonly HashSet<HWND> _folderChecks = [];
+    /// <summary>Lookups that failed (Explorer busy) are retried a few times.</summary>
+    int _folderRetries;
+    const int MaxFolderRetries = 5;
+    const uint FolderCheckDelayMs = 400;
+
+    const string ExplorerApp = "explorer";
+
+    static bool IsExplorer(WindowItem item) => string.Equals(item.ExeName, ExplorerApp, StringComparison.OrdinalIgnoreCase);
+
+    public bool HasName(WindowItem item) => _named.ContainsKey(item.Hwnd);
+
+    /// <summary>
+    /// At start: reattach saved names to windows still open (montab was restarted), and drop
+    /// the ones whose window is gone, except Explorer ones, which wait for their folder.
+    /// </summary>
+    void BindWindowNames()
     {
-        foreach (var item in _tracker.Items)
-            item.CustomName = NameRuleFor(item)?.Name;
+        bool changed = false;
+        for (int i = _settings.WindowNames.Count - 1; i >= 0; i--)
+        {
+            var name = _settings.WindowNames[i];
+            var hwnd = new HWND((nint)name.Hwnd);
+            if (name.Hwnd != 0 && _tracker.TryGet(hwnd, out var item) && SameWindow(name, hwnd))
+            {
+                Attach(item, name);
+                if (IsExplorer(item))
+                    CheckFolderLater(item.Hwnd); // it may have moved on while montab was closed
+                continue;
+            }
+            if (name.Hwnd != 0)
+            {
+                name.Hwnd = 0;
+                changed = true;
+            }
+            if (name.Folder.Length == 0)
+            {
+                _settings.WindowNames.RemoveAt(i);
+                changed = true;
+            }
+        }
+        if (changed)
+            _settings.Save();
+        if (HasWaitingFolders())
+        {
+            foreach (var item in _tracker.Items)
+            {
+                if (IsExplorer(item) && !_named.ContainsKey(item.Hwnd))
+                    CheckFolderLater(item.Hwnd);
+            }
+        }
     }
 
-    /// <summary>The rule naming this window, if any.</summary>
-    public WindowName? NameRuleFor(WindowItem item)
+    /// <summary>The same window as when it was named: same process, started at the same moment.</summary>
+    static bool SameWindow(WindowName name, HWND hwnd)
     {
-        foreach (var rule in _settings.WindowNames)
+        var (pid, started) = ProcessOf(hwnd);
+        return pid == name.ProcessId && started == name.ProcessStart;
+    }
+
+    static (uint Pid, long Started) ProcessOf(HWND hwnd)
+    {
+        uint pid = 0;
+        PInvoke.GetWindowThreadProcessId(hwnd, &pid);
+        if (pid == 0)
+            return (0, 0);
+        var process = PInvoke.OpenProcess(Windows.Win32.System.Threading.PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (process == default)
+            return (pid, 0);
+        try
         {
-            if (rule.Matches(item.ExeName, item.Title))
-                return rule;
+            if (!PInvoke.GetProcessTimes(process, out var created, out _, out _, out _))
+                return (pid, 0);
+            return (pid, (long)(((ulong)(uint)created.dwHighDateTime << 32) | (uint)created.dwLowDateTime));
         }
-        return null;
+        finally
+        {
+            PInvoke.CloseHandle(process);
+        }
+    }
+
+    void Attach(WindowItem item, WindowName name)
+    {
+        var (pid, started) = ProcessOf(item.Hwnd);
+        name.Hwnd = (nint)item.Hwnd.Value;
+        name.ProcessId = pid;
+        name.ProcessStart = started;
+        _named[item.Hwnd] = name;
+        item.CustomName = name.Name;
+    }
+
+    bool HasWaitingFolders()
+    {
+        foreach (var name in _settings.WindowNames)
+        {
+            if (name.Hwnd == 0 && name.Folder.Length > 0)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Rename (the row's text box): a name for this window, or none if empty.</summary>
+    public void SetWindowName(WindowItem item, string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0 || text == item.Title)
+        {
+            RemoveWindowName(item);
+            return;
+        }
+        if (_named.TryGetValue(item.Hwnd, out var name))
+        {
+            name.Name = text;
+        }
+        else
+        {
+            name = new WindowName { Name = text };
+            _settings.WindowNames.Add(name);
+            Attach(item, name);
+        }
+        if (IsExplorer(item))
+            CheckFolderLater(item.Hwnd); // remember its folder for after a restart
+        item.CustomName = text;
+        NamesChanged();
+    }
+
+    public void RemoveWindowName(WindowItem item)
+    {
+        if (!_named.Remove(item.Hwnd, out var name))
+            return;
+        _settings.WindowNames.Remove(name);
+        item.CustomName = null;
+        NamesChanged();
+    }
+
+    void NamesChanged()
+    {
+        _settings.Save();
+        foreach (var panel in _panels.Values)
+            panel.Invalidate();
+    }
+
+    void OnWindowAdded(WindowItem item)
+    {
+        // Back from hidden/cloaked (another virtual desktop): it keeps its name
+        if (_named.TryGetValue(item.Hwnd, out var name))
+            item.CustomName = name.Name;
+        else if (IsExplorer(item) && HasWaitingFolders())
+            CheckFolderLater(item.Hwnd);
     }
 
     /// <summary>
-    /// Shift+right-click → Rename…: edit the window's rule, or start one keyed on the part of
-    /// the title that names what's open (a VS Code window becomes its project's name).
+    /// A window closed (only hiding or cloaking it keeps the name attached). An Explorer name
+    /// stays with its folder, waiting for a window that shows it; any other name goes.
     /// </summary>
-    public void RenameWindow(PanelWindow panel, WindowItem item)
+    void OnWindowDestroyed(HWND hwnd)
     {
-        if (item.ExeName.Length == 0)
+        if (!_named.Remove(hwnd, out var name))
             return;
-        var rule = NameRuleFor(item);
-        if (rule is null)
-        {
-            _settings.WindowNames.RemoveAll(r => r.Name.Length == 0); // names cleared earlier
-            string key = WindowName.SuggestKey(item.Title);
-            rule = new WindowName { App = item.ExeName, TitleContains = key, Name = key };
-            _settings.WindowNames.Add(rule);
-            WindowNamesChanged();
-        }
-        OpenSettings(panel, rule);
-    }
-
-    public void RemoveWindowName(WindowName rule)
-    {
-        _settings.WindowNames.Remove(rule);
-        WindowNamesChanged();
-    }
-
-    /// <summary>A name rule changed: save, rename the rows, redraw.</summary>
-    public void WindowNamesChanged()
-    {
+        name.Hwnd = 0;
+        if (name.Folder.Length == 0)
+            _settings.WindowNames.Remove(name);
         _settings.Save();
-        ApplyWindowNames();
-        foreach (var panel in _panels.Values)
-            panel.Invalidate();
-        _settingsWindow?.Refresh();
     }
+
+    void OnTitleChanged(WindowItem item)
+    {
+        // An Explorer window's title follows its folder: keep the remembered folder current,
+        // or see whether it now shows a folder that has a name waiting
+        if (IsExplorer(item) && (_named.ContainsKey(item.Hwnd) || HasWaitingFolders()))
+            CheckFolderLater(item.Hwnd);
+    }
+
+    /// <summary>
+    /// Asking Explorer is a cross-process call during which our message loop runs, so it
+    /// never happens inside an event handler: it is queued and run from the tray window.
+    /// </summary>
+    void CheckFolderLater(HWND hwnd)
+    {
+        _folderChecks.Add(hwnd);
+        _folderRetries = 0;
+        _tray?.ScheduleDeferred(FolderCheckDelayMs);
+    }
+
+    /// <summary>Queued Explorer folder lookups (see <see cref="CheckFolderLater"/>).</summary>
+    public void RunDeferred()
+    {
+        if (_folderChecks.Count == 0)
+            return;
+        var windows = new HWND[_folderChecks.Count];
+        _folderChecks.CopyTo(windows);
+        _folderChecks.Clear();
+        var failed = new List<HWND>();
+
+        bool changed = false;
+        foreach (var hwnd in windows)
+        {
+            if (!_tracker.TryGet(hwnd, out var item))
+                continue;
+            string? folder = ExplorerFolders.ActiveFolder(hwnd);
+            if (folder is null)
+            {
+                failed.Add(hwnd);
+                continue;
+            }
+            if (_named.TryGetValue(hwnd, out var name))
+            {
+                if (name.Folder != folder)
+                {
+                    name.Folder = folder;
+                    changed = true;
+                }
+                continue;
+            }
+            foreach (var waiting in _settings.WindowNames)
+            {
+                if (waiting.Hwnd == 0 && string.Equals(waiting.Folder, folder, StringComparison.OrdinalIgnoreCase))
+                {
+                    Attach(item, waiting);
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        if (changed)
+            NamesChanged();
+
+        if (failed.Count > 0 && _folderRetries < MaxFolderRetries)
+        {
+            _folderRetries++;
+            foreach (var hwnd in failed)
+                _folderChecks.Add(hwnd);
+            _tray?.ScheduleDeferred(FolderCheckDelayMs * 2);
+        }
+    }
+
+    #endregion
 
     /// <summary>Any group edit: save and redraw every panel (and the flyout's summary rows).</summary>
     public void GroupsChanged()
@@ -402,14 +595,11 @@ internal sealed unsafe class PanelHost
         OpenSettings(panel);
     }
 
-    /// <param name="page">
-    /// Open straight on this page: a group (right-click a header → Edit group…) or a window
-    /// name (Shift+right-click a row → Rename…).
-    /// </param>
-    public void OpenSettings(PanelWindow panel, object? page = null)
+    /// <param name="group">Open straight on this group's page (right-click → Edit group…).</param>
+    public void OpenSettings(PanelWindow panel, GroupSettings? group = null)
     {
         CloseSettings();
-        _settingsWindow = new SettingsWindow(this, panel, _hInstance, page);
+        _settingsWindow = new SettingsWindow(this, panel, _hInstance, group);
     }
 
     /// <summary>From the tray: the panel on the monitor under the cursor, else any panel.</summary>

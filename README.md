@@ -37,9 +37,11 @@ To update, close montab from the tray menu, replace `montab.exe` with the new on
   (or the app icon, if Windows kept no image of them, e.g. after a sleep).
 - Rows stay where you put them: minimizing or restoring doesn't move them,
   and right-drag reorders them.
-- Rename rows: Shift+right-click → Rename… shows a name of your choice instead
-  of the title. It is kept as a rule (program + text the title contains), so it
-  sticks across restarts; for a VS Code window it starts out as the project name.
+- Rename rows: Shift+right-click → Rename… and type a name right in the row
+  (Enter saves, Esc cancels). The name belongs to that window, whatever its title
+  does, as long as it is open, and survives restarting montab. File Explorer
+  windows keep their name with the folder they show, so it comes back when
+  Explorer reopens that folder, e.g. after Windows restarts.
 - Groups: windows of similar programs are gathered under collapsible headers
   (Terminals, Code IDEs, Text Editors, Browsers by default). Groups are fully
   editable — name, which programs belong (e.g. `sublime_text` + `notepad++`),

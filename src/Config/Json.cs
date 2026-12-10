@@ -133,6 +133,23 @@ internal ref struct JsonReader
     }
 
     /// <summary>
+    /// A whole number read exactly (a double holds only 15–16 digits; window handles and
+    /// FILETIME stamps need all 64 bits). Anything that isn't a plain integer is a FormatException.
+    /// </summary>
+    public long ReadInt64()
+    {
+        Peek(); // skip whitespace
+        bool negative = TryConsume('-');
+        int start = _pos;
+        long value = 0;
+        for (; _pos < _text.Length && _text[_pos] is >= '0' and <= '9'; _pos++)
+            value = checked(value * 10 + (_text[_pos] - '0'));
+        if (_pos == start || (_pos < _text.Length && _text[_pos] is '.' or 'e' or 'E'))
+            throw new FormatException();
+        return negative ? -value : value;
+    }
+
+    /// <summary>
     /// A decimal number per the JSON grammar. Up to 15 significant digits the result is the same
     /// as double.Parse; longer numbers may differ in the last bits.
     /// </summary>

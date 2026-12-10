@@ -255,6 +255,21 @@ AssocQueryStringW
 ShellExecuteW
 AllowSetForegroundWindow
 
+// window names: which folder an Explorer window shows (COM: ShellWindows → active tab's view)
+CoCreateInstance
+IShellWindows
+IServiceProvider
+IShellBrowser
+IShellView
+IFolderView
+IPersistFolder2
+SHGetNameFromIDList
+SIGDN
+VARIANT
+IDispatch
+GetAncestor
+GetProcessTimes
+
 // clock in the auto-hide taskbar strip (user locale formatting)
 GetTimeFormatEx
 GetDateFormatEx

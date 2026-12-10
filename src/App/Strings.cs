@@ -75,17 +75,7 @@ internal static class Strings
     // Window names
     public const string RenameMenu = "Rename…";
     public const string RemoveName = "Remove name";
-    public const string WindowNameTitle = "Window name";
-    public const string WindowNamesSection = "Window names";
-    public const string TitleContains = "Title contains";
 
-    public static string WindowNameHint(string app) =>
-        "Shown instead of the title for " + app + " windows whose title contains this text, now and " +
-        "after restarts. Leave it empty to name every " + app + " window.";
-
-    /// <summary>Settings list detail: "Code · montab".</summary>
-    public static string WindowNameSummary(Montab.Config.WindowName rule) =>
-        rule.TitleContains.Length == 0 ? rule.App : rule.App + " · " + rule.TitleContains;
     public const string HideHere = "Hide on this display";
     public const string Autostart = "Start with Windows";
     public const string Exit = "Exit";

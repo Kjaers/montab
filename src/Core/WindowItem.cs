@@ -10,7 +10,7 @@ internal sealed class WindowItem
     public required HWND Hwnd { get; init; }
     public string Title = "";
 
-    /// <summary>A name the user gave it (a <c>WindowName</c> rule matches); shown instead of the title.</summary>
+    /// <summary>A name the user gave it (Shift+right-click → Rename…); shown instead of the title.</summary>
     public string? CustomName;
 
     /// <summary>What the row shows: the custom name, else the window title.</summary>

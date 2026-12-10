@@ -136,8 +136,11 @@ internal sealed unsafe class PanelWindow
     /// <summary>Empty strip at the panel's bottom kept for an auto-hide taskbar (pixels).</summary>
     public int BottomInset => _bottomInsetPx;
 
+    HINSTANCE _hInstance;
+
     public void Create(HINSTANCE hInstance, DisplayInfo display)
     {
+        _hInstance = hInstance;
         _display = display;
         EnsureClass(hInstance);
 
@@ -1425,19 +1428,38 @@ internal sealed unsafe class PanelWindow
         PInvoke.InvalidateRect(_hwnd, null, false);
     }
 
-    /// <summary>Shift+right-click on a row: give the window a name (kept as a rule), or remove it.</summary>
+    /// <summary>A text box right over the row's title: Enter or clicking elsewhere saves, Esc cancels.</summary>
+    void StartRename(WindowItem item)
+    {
+        foreach (var li in _layoutItems)
+        {
+            if (li.Window != item)
+                continue;
+            // Where the title text is drawn: after the icon, up to the close button
+            int pad = LayoutEngine.Scale(5, _dpi), icon = LayoutEngine.Scale(14, _dpi);
+            var close = LayoutEngine.CloseRect(li.Label);
+            var topLeft = new System.Drawing.Point(li.Label.left + 2 * pad + icon - LayoutEngine.Scale(3, _dpi), li.Label.top);
+            var bottomRight = new System.Drawing.Point(close.left, li.Label.bottom);
+            PInvoke.ClientToScreen(_hwnd, ref topLeft);
+            PInvoke.ClientToScreen(_hwnd, ref bottomRight);
+            var screen = new RECT { left = topLeft.X, top = topLeft.Y, right = bottomRight.X, bottom = bottomRight.Y };
+            RenameBox.Open(_hwnd, _hInstance, screen, _dpi, item.DisplayTitle,
+                text => _host.SetWindowName(item, text), _host.RestoreFocus);
+            return;
+        }
+    }
+
+    /// <summary>Shift+right-click on a row: give the window a name, or remove it.</summary>
     void ShowRowMenu(WindowItem item)
     {
-        var rule = _host.NameRuleFor(item);
+        bool named = _host.HasName(item);
         var menu = PInvoke.CreatePopupMenu();
         if (menu == default)
             return;
         try
         {
-            // A window whose program can't be read (e.g. an elevated one) can't be matched later
-            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING | (item.ExeName.Length == 0 ? MENU_ITEM_FLAGS.MF_GRAYED : 0),
-                CmdRename, Strings.RenameMenu);
-            if (rule is not null)
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdRename, Strings.RenameMenu);
+            if (named)
                 PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdRemoveName, Strings.RemoveName);
 
             PInvoke.GetCursorPos(out System.Drawing.Point pt);
@@ -1451,10 +1473,10 @@ internal sealed unsafe class PanelWindow
             switch ((uint)cmd.Value)
             {
                 case CmdRename:
-                    _host.RenameWindow(this, item);
+                    StartRename(item);
                     break;
-                case CmdRemoveName when rule is not null:
-                    _host.RemoveWindowName(rule);
+                case CmdRemoveName:
+                    _host.RemoveWindowName(item);
                     break;
             }
         }

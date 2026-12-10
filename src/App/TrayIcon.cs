@@ -279,6 +279,12 @@ internal sealed unsafe class TrayIcon : IDisposable
                 break;
 
             case PInvoke.WM_TIMER:
+                if (wParam.Value == DeferredTimerId)
+                {
+                    PInvoke.KillTimer(hwnd, DeferredTimerId);
+                    _host.RunDeferred();
+                    return new LRESULT(0);
+                }
                 if (wParam.Value == HealTimerId)
                 {
                     PInvoke.KillTimer(hwnd, HealTimerId);
@@ -311,6 +317,18 @@ internal sealed unsafe class TrayIcon : IDisposable
         }
 
         return PInvoke.DefWindowProc(hwnd, msg, wParam, lParam);
+    }
+
+    const nuint DeferredTimerId = 2;
+
+    /// <summary>
+    /// Have <see cref="PanelHost.RunDeferred"/> run shortly. Not at once: right after a click
+    /// or a focus change, Explorer is still busy with it and refuses calls from other programs.
+    /// </summary>
+    public void ScheduleDeferred(uint delayMs)
+    {
+        if (_hwnd != default)
+            PInvoke.SetTimer(_hwnd, DeferredTimerId, delayMs, null);
     }
 
     void ShowMenu()

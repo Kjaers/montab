@@ -44,6 +44,15 @@ internal sealed unsafe class WindowTracker : IDisposable
     /// <summary>The foreground window changed (for the switch history).</summary>
     public event Action<HWND>? ForegroundChanged;
 
+    /// <summary>A window joined the list after start (startup windows are in <see cref="Items"/>).</summary>
+    public event Action<WindowItem>? Added;
+
+    /// <summary>A top-level window was destroyed (listed or not: most are hidden before they go).</summary>
+    public event Action<HWND>? Destroyed;
+
+    /// <summary>A listed window's title changed.</summary>
+    public event Action<WindowItem>? TitleChanged;
+
     public void Start()
     {
         s_instance = this;
@@ -144,6 +153,7 @@ internal sealed unsafe class WindowTracker : IDisposable
                     if (title.Length > 0 && title != tracked.Title)
                     {
                         tracked.Title = title;
+                        TitleChanged?.Invoke(tracked);
                         Changed?.Invoke();
                     }
                 }
@@ -156,9 +166,14 @@ internal sealed unsafe class WindowTracker : IDisposable
                 break;
 
             case PInvoke.EVENT_OBJECT_HIDE:
-            case PInvoke.EVENT_OBJECT_DESTROY:
             case PInvoke.EVENT_OBJECT_CLOAKED:
                 Remove(hwnd);
+                break;
+
+            case PInvoke.EVENT_OBJECT_DESTROY:
+                Remove(hwnd);
+                // Most windows are hidden first and destroyed later, when they're no longer listed
+                Destroyed?.Invoke(hwnd);
                 break;
 
             case PInvoke.EVENT_SYSTEM_MINIMIZESTART:
@@ -208,6 +223,7 @@ internal sealed unsafe class WindowTracker : IDisposable
         // New live windows go on top; new minimized ones first among the strips
         _items.Insert(item.IsMinimized ? StripBoundary() : 0, item);
         _byHwnd[hwnd] = item;
+        Added?.Invoke(item);
         Changed?.Invoke();
     }
 
