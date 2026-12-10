@@ -26,6 +26,20 @@ internal static unsafe class Launcher
     public static bool StartExplorerWindow() => Start("explorer.exe", null);
 
     /// <summary>
+    /// Opens File Explorer on <paramref name="path"/>: a folder is opened, a file's folder is
+    /// opened with the file selected.
+    /// </summary>
+    public static bool ShowInExplorer(string path)
+    {
+        if (Directory.Exists(path))
+            return Start("explorer.exe", Quote(path));
+        return Start("explorer.exe", "/select," + Quote(path));
+    }
+
+    /// <summary>Quoted for Explorer's command line; a drive root stays bare ("C:\" would escape the quote).</summary>
+    static string Quote(string path) => path.Length <= 3 ? path : "\"" + path.TrimEnd('\\') + "\"";
+
+    /// <summary>
     /// Asking a running browser for a new window takes a command-line switch, and the two
     /// browser families spell it differently. Unknown browsers are just started: most open
     /// a window anyway.

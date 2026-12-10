@@ -42,6 +42,12 @@ To update, close montab from the tray menu, replace `montab.exe` with the new on
   does, as long as it is open, and survives restarting montab. File Explorer
   windows keep their name with the folder they show, so it comes back when
   Explorer reopens that folder, e.g. after Windows restarts.
+- Open directory: Shift+right-click → Open directory opens File Explorer where the
+  window's file is, with the file selected. Works for VS Code and similar editors
+  (the project folder, or the open file when it's found in it), Office documents,
+  editors that show the full path in the title (Sublime Text, Notepad++), and
+  programs started with a file. Greyed out when the location can't be told
+  (browsers, the new Notepad, files opened from OneDrive on the web).
 - Groups: windows of similar programs are gathered under collapsible headers
   (Terminals, Code IDEs, Text Editors, Browsers by default). Groups are fully
   editable — name, which programs belong (e.g. `sublime_text` + `notepad++`),
@@ -82,7 +88,7 @@ To update, close montab from the tray menu, replace `montab.exe` with the new on
 | Shift + click a window | Minimize it |
 | Right click a window | Expand it into a live preview / collapse it back to a row. On a minimized window: show how it last looked |
 | Right-drag a window | Reorder (within its group, or anywhere when grouping is off) |
-| Shift + right click a window | Menu: rename it, or remove its name |
+| Shift + right click a window | Menu: rename it, remove its name, or open the folder of its file |
 | Drag a window (left button) | Reorder as well |
 | Click a group header | Collapse / expand the group |
 | Right click a group header | Menu: move the group up/down, collapse/expand, edit the group |

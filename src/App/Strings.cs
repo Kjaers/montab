@@ -74,12 +74,13 @@ internal static class Strings
     public const string SettingsHint =
         "Click: focus or minimize. Shift+click: minimize. Right-click: expand or collapse the preview " +
         "(a minimized window shows how it last looked). Right-drag: reorder rows. " +
-        "Shift+right-click: rename a row. " +
+        "Shift+right-click: rename a row, or open the folder of its file. " +
         "Screen share protection blurs titles until you hover over a row.";
 
     // Window names
     public const string RenameMenu = "Rename…";
     public const string RemoveName = "Remove name";
+    public const string OpenDirectory = "Open directory";
 
     public const string HideHere = "Hide on this display";
     public const string Autostart = "Start with Windows";

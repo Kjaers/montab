@@ -281,3 +281,12 @@ WM_SYSCOMMAND
 GetTimeFormatEx
 GetDateFormatEx
 GetLocalTime
+// row menu → Open directory: open Office documents (running object table), a process's command line
+GetRunningObjectTable
+CreateBindCtx
+IRunningObjectTable
+IEnumMoniker
+IMoniker
+NtQueryInformationProcess
+CommandLineToArgvW
+LocalFree

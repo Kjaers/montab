@@ -96,6 +96,7 @@ internal sealed unsafe class PanelWindow
     const uint CmdGroupEdit = 13;
     const uint CmdRename = 20;
     const uint CmdRemoveName = 21;
+    const uint CmdOpenDirectory = 22;
 
     int _closeClickTick;
     int _closeClickX, _closeClickY;
@@ -1486,10 +1487,13 @@ internal sealed unsafe class PanelWindow
         }
     }
 
-    /// <summary>Shift+right-click on a row: give the window a name, or remove it.</summary>
+    /// <summary>Shift+right-click on a row: give the window a name or remove it; open the folder of its file.</summary>
     void ShowRowMenu(WindowItem item)
     {
         bool named = _host.HasName(item);
+        // File Explorer windows are folders already
+        bool explorer = string.Equals(item.ExeName, "explorer", StringComparison.OrdinalIgnoreCase);
+        bool located = !explorer && WindowLocation.Find(item, thorough: false) is not null;
         var menu = PInvoke.CreatePopupMenu();
         if (menu == default)
             return;
@@ -1498,6 +1502,12 @@ internal sealed unsafe class PanelWindow
             PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdRename, Strings.RenameMenu);
             if (named)
                 PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdRemoveName, Strings.RemoveName);
+            if (!explorer)
+            {
+                PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, null);
+                PInvoke.AppendMenu(menu, located ? MENU_ITEM_FLAGS.MF_STRING : MENU_ITEM_FLAGS.MF_STRING | MENU_ITEM_FLAGS.MF_GRAYED,
+                    CmdOpenDirectory, Strings.OpenDirectory);
+            }
 
             PInvoke.GetCursorPos(out System.Drawing.Point pt);
             PInvoke.SetForegroundWindow(_hwnd);
@@ -1514,6 +1524,10 @@ internal sealed unsafe class PanelWindow
                     break;
                 case CmdRemoveName:
                     _host.RemoveWindowName(item);
+                    break;
+                case CmdOpenDirectory:
+                    if (WindowLocation.Find(item, thorough: true) is { } path)
+                        Launcher.ShowInExplorer(path);
                     break;
             }
         }
