@@ -70,6 +70,43 @@ internal sealed class GroupSettings
     }
 }
 
+/// <summary>
+/// A name the user gave a window, kept as a rule so it outlives the window: windows of
+/// <see cref="App"/> whose title contains <see cref="TitleContains"/> are shown as
+/// <see cref="Name"/>. An empty <see cref="TitleContains"/> names every window of the program.
+/// </summary>
+internal sealed class WindowName
+{
+    /// <summary>Program: exe file name without ".exe", matched case-insensitively.</summary>
+    public string App { get; set; } = "";
+    public string TitleContains { get; set; } = "";
+    public string Name { get; set; } = "";
+
+    public bool Matches(string exeName, string title) =>
+        Name.Length > 0 && exeName.Length > 0 &&
+        string.Equals(App, exeName, StringComparison.OrdinalIgnoreCase) &&
+        (TitleContains.Length == 0 || title.Contains(TitleContains, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The part of a title that names what's open, for a new rule: titles read like
+    /// "file - project - Visual Studio Code" or "Downloads - File Explorer", so it's the
+    /// segment before the program's name ("project", "Downloads"), or the whole title.
+    /// </summary>
+    public static string SuggestKey(string title)
+    {
+        var parts = title.Split([" - ", " — ", " – "],
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        for (int i = 0; i < parts.Length; i++)
+            parts[i] = parts[i].TrimStart('●', '*', ' '); // unsaved-changes markers
+        return parts.Length switch
+        {
+            >= 3 => parts[^2],
+            >= 1 => parts[0],
+            _ => title.Trim(),
+        };
+    }
+}
+
 internal sealed class Settings
 {
     public const double DefaultWidthPercent = 10;
@@ -117,6 +154,9 @@ internal sealed class Settings
 
     /// <summary>Groups in priority order (top of the panel first), including the one Ungrouped entry.</summary>
     public List<GroupSettings> Groups { get; set; } = DefaultGroups();
+
+    /// <summary>Names given to windows (Shift+right-click a row → Rename…); the first match wins.</summary>
+    public List<WindowName> WindowNames { get; set; } = [];
 
     public static List<GroupSettings> DefaultGroups() =>
     [
@@ -348,6 +388,17 @@ internal sealed class Settings
                     while (json.NextElement(']', ref firstGroup))
                         settings.Groups.Add(ParseGroup(ref json));
                     break;
+                case "WindowNames":
+                    settings.WindowNames = [];
+                    json.Expect('[');
+                    bool firstName = true;
+                    while (json.NextElement(']', ref firstName))
+                    {
+                        var rule = ParseWindowName(ref json);
+                        if (rule.Name.Length > 0 && rule.App.Length > 0)
+                            settings.WindowNames.Add(rule);
+                    }
+                    break;
                 default: json.SkipValue(); break;
             }
         }
@@ -401,6 +452,24 @@ internal sealed class Settings
             }
         }
         return group;
+    }
+
+    static WindowName ParseWindowName(ref JsonReader json)
+    {
+        var rule = new WindowName();
+        json.Expect('{');
+        bool first = true;
+        while (json.NextElement('}', ref first))
+        {
+            switch (json.ReadPropertyName())
+            {
+                case "App": rule.App = GroupSettings.NormalizeApp(json.ReadString()); break;
+                case "TitleContains": rule.TitleContains = json.ReadString(); break;
+                case "Name": rule.Name = json.ReadString(); break;
+                default: json.SkipValue(); break;
+            }
+        }
+        return rule;
     }
 
     static DockEdge ParseEdge(ref JsonReader json)
@@ -465,6 +534,21 @@ internal sealed class Settings
             sb.Append("\r\n    }");
         }
         sb.Append(Groups.Count > 0 ? "\r\n  ]" : "]");
+        sb.Append(",\r\n  \"WindowNames\": [");
+        int names = 0;
+        foreach (var rule in WindowNames)
+        {
+            if (rule.Name.Length == 0 || rule.App.Length == 0)
+                continue; // a rename that was cleared: nothing to keep
+            sb.Append(names++ == 0 ? "\r\n    {\r\n      \"App\": " : ",\r\n    {\r\n      \"App\": ");
+            JsonWriter.AppendString(sb, rule.App);
+            sb.Append(",\r\n      \"TitleContains\": ");
+            JsonWriter.AppendString(sb, rule.TitleContains);
+            sb.Append(",\r\n      \"Name\": ");
+            JsonWriter.AppendString(sb, rule.Name);
+            sb.Append("\r\n    }");
+        }
+        sb.Append(names > 0 ? "\r\n  ]" : "]");
         sb.Append("\r\n}");
         return sb.ToString();
     }

@@ -37,6 +37,9 @@ To update, close montab from the tray menu, replace `montab.exe` with the new on
   (or the app icon, if Windows kept no image of them, e.g. after a sleep).
 - Rows stay where you put them: minimizing or restoring doesn't move them,
   and right-drag reorders them.
+- Rename rows: Shift+right-click → Rename… shows a name of your choice instead
+  of the title. It is kept as a rule (program + text the title contains), so it
+  sticks across restarts; for a VS Code window it starts out as the project name.
 - Groups: windows of similar programs are gathered under collapsible headers
   (Terminals, Code IDEs, Text Editors, Browsers by default). Groups are fully
   editable — name, which programs belong (e.g. `sublime_text` + `notepad++`),
@@ -72,6 +75,7 @@ To update, close montab from the tray menu, replace `montab.exe` with the new on
 | Shift + click a window | Minimize it |
 | Right click a window | Expand it into a live preview / collapse it back to a row. On a minimized window: show how it last looked |
 | Right-drag a window | Reorder (within its group, or anywhere when grouping is off) |
+| Shift + right click a window | Menu: rename it, or remove its name |
 | Drag a window (left button) | Reorder as well |
 | Click a group header | Collapse / expand the group |
 | Right click a group header | Menu: move the group up/down, collapse/expand, edit the group |

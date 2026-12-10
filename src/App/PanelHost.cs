@@ -80,6 +80,7 @@ internal sealed unsafe class PanelHost
 
     void OnTrackerChanged()
     {
+        ApplyWindowNames();
         foreach (var panel in _panels.Values)
             panel.Invalidate();
     }
@@ -321,6 +322,60 @@ internal sealed unsafe class PanelHost
         GroupsChanged();
     }
 
+    /// <summary>Give every tracked window the name of the first rule that matches it (or none).</summary>
+    void ApplyWindowNames()
+    {
+        foreach (var item in _tracker.Items)
+            item.CustomName = NameRuleFor(item)?.Name;
+    }
+
+    /// <summary>The rule naming this window, if any.</summary>
+    public WindowName? NameRuleFor(WindowItem item)
+    {
+        foreach (var rule in _settings.WindowNames)
+        {
+            if (rule.Matches(item.ExeName, item.Title))
+                return rule;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Shift+right-click → Rename…: edit the window's rule, or start one keyed on the part of
+    /// the title that names what's open (a VS Code window becomes its project's name).
+    /// </summary>
+    public void RenameWindow(PanelWindow panel, WindowItem item)
+    {
+        if (item.ExeName.Length == 0)
+            return;
+        var rule = NameRuleFor(item);
+        if (rule is null)
+        {
+            _settings.WindowNames.RemoveAll(r => r.Name.Length == 0); // names cleared earlier
+            string key = WindowName.SuggestKey(item.Title);
+            rule = new WindowName { App = item.ExeName, TitleContains = key, Name = key };
+            _settings.WindowNames.Add(rule);
+            WindowNamesChanged();
+        }
+        OpenSettings(panel, rule);
+    }
+
+    public void RemoveWindowName(WindowName rule)
+    {
+        _settings.WindowNames.Remove(rule);
+        WindowNamesChanged();
+    }
+
+    /// <summary>A name rule changed: save, rename the rows, redraw.</summary>
+    public void WindowNamesChanged()
+    {
+        _settings.Save();
+        ApplyWindowNames();
+        foreach (var panel in _panels.Values)
+            panel.Invalidate();
+        _settingsWindow?.Refresh();
+    }
+
     /// <summary>Any group edit: save and redraw every panel (and the flyout's summary rows).</summary>
     public void GroupsChanged()
     {
@@ -347,11 +402,14 @@ internal sealed unsafe class PanelHost
         OpenSettings(panel);
     }
 
-    /// <param name="group">Open straight on this group's page (right-click → Edit group…).</param>
-    public void OpenSettings(PanelWindow panel, GroupSettings? group = null)
+    /// <param name="page">
+    /// Open straight on this page: a group (right-click a header → Edit group…) or a window
+    /// name (Shift+right-click a row → Rename…).
+    /// </param>
+    public void OpenSettings(PanelWindow panel, object? page = null)
     {
         CloseSettings();
-        _settingsWindow = new SettingsWindow(this, panel, _hInstance, group);
+        _settingsWindow = new SettingsWindow(this, panel, _hInstance, page);
     }
 
     /// <summary>From the tray: the panel on the monitor under the cursor, else any panel.</summary>

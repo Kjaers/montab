@@ -10,6 +10,12 @@ internal sealed class WindowItem
     public required HWND Hwnd { get; init; }
     public string Title = "";
 
+    /// <summary>A name the user gave it (a <c>WindowName</c> rule matches); shown instead of the title.</summary>
+    public string? CustomName;
+
+    /// <summary>What the row shows: the custom name, else the window title.</summary>
+    public string DisplayTitle => CustomName ?? Title;
+
     /// <summary>Program name (exe without ".exe"); what groups match on. Empty if unknown.</summary>
     public string ExeName = "";
     public HICON Icon;

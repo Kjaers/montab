@@ -94,6 +94,8 @@ internal sealed unsafe class PanelWindow
     const uint CmdGroupDown = 11;
     const uint CmdGroupToggle = 12;
     const uint CmdGroupEdit = 13;
+    const uint CmdRename = 20;
+    const uint CmdRemoveName = 21;
 
     int _closeClickTick;
     int _closeClickX, _closeClickY;
@@ -435,7 +437,7 @@ internal sealed unsafe class PanelWindow
                 }
                 if (_press == PressState.RightPressed)
                     EndPress();
-                OnRightClick(GetXLParam(lParam), GetYLParam(lParam));
+                OnRightClick(GetXLParam(lParam), GetYLParam(lParam), ((nint)wParam.Value & MK_SHIFT) != 0);
                 return new LRESULT(0);
 
             case PInvoke.WM_TIMER:
@@ -1258,7 +1260,7 @@ internal sealed unsafe class PanelWindow
     }
 
     /// <summary>Right-click on a window: expand it to a live preview or collapse it back to a row.</summary>
-    void OnRightClick(int x, int y)
+    void OnRightClick(int x, int y, bool shift)
     {
         if (HeaderAt(x, y) is { } header)
         {
@@ -1275,6 +1277,11 @@ internal sealed unsafe class PanelWindow
 
         CancelHoverZoom();
         var item = li.Window;
+        if (shift)
+        {
+            ShowRowMenu(item);
+            return;
+        }
         // A minimized window shows the last image Windows kept of it; that peek is separate
         // from the open-window choice, so minimizing never turns rows into previews by itself.
         if (item.IsMinimized)
@@ -1416,6 +1423,45 @@ internal sealed unsafe class PanelWindow
             return;
         _hoverHeader = group;
         PInvoke.InvalidateRect(_hwnd, null, false);
+    }
+
+    /// <summary>Shift+right-click on a row: give the window a name (kept as a rule), or remove it.</summary>
+    void ShowRowMenu(WindowItem item)
+    {
+        var rule = _host.NameRuleFor(item);
+        var menu = PInvoke.CreatePopupMenu();
+        if (menu == default)
+            return;
+        try
+        {
+            // A window whose program can't be read (e.g. an elevated one) can't be matched later
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING | (item.ExeName.Length == 0 ? MENU_ITEM_FLAGS.MF_GRAYED : 0),
+                CmdRename, Strings.RenameMenu);
+            if (rule is not null)
+                PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdRemoveName, Strings.RemoveName);
+
+            PInvoke.GetCursorPos(out System.Drawing.Point pt);
+            PInvoke.SetForegroundWindow(_hwnd);
+            var cmd = PInvoke.TrackPopupMenu(
+                menu,
+                TRACK_POPUP_MENU_FLAGS.TPM_RETURNCMD | TRACK_POPUP_MENU_FLAGS.TPM_RIGHTBUTTON,
+                pt.X, pt.Y, _hwnd, null);
+            PInvoke.PostMessage(_hwnd, 0 /* WM_NULL */, default, default);
+
+            switch ((uint)cmd.Value)
+            {
+                case CmdRename:
+                    _host.RenameWindow(this, item);
+                    break;
+                case CmdRemoveName when rule is not null:
+                    _host.RemoveWindowName(rule);
+                    break;
+            }
+        }
+        finally
+        {
+            PInvoke.DestroyMenu(menu);
+        }
     }
 
     /// <summary>

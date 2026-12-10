@@ -440,7 +440,7 @@ internal sealed unsafe class Renderer : IDisposable
             right = close.left - _pad,
             bottom = r.bottom,
         };
-        string title = li.Window.Title;
+        string title = li.Window.DisplayTitle;
         fixed (char* p = title)
         {
             PInvoke.DrawText(_memDc, p, title.Length, &textRect,
