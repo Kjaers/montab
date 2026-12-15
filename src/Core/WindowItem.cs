@@ -18,8 +18,10 @@ internal sealed class WindowItem
 
     /// <summary>Program name (exe without ".exe"); what groups match on. Empty if unknown.</summary>
     public string ExeName = "";
+    /// <summary>montab's own copy of the window's icon (destroyed with the item).</summary>
     public HICON Icon;
-    public bool OwnsIcon;
+    /// <summary>The window's own icon handle that <see cref="Icon"/> was copied from: tells when the window changes it.</summary>
+    public HICON IconSource;
 
     /// <summary>The display the window is on now: decides which panel shows it.</summary>
     public HMONITOR Monitor;

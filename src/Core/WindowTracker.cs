@@ -158,6 +158,7 @@ internal sealed unsafe class WindowTracker : IDisposable
                     if (title.Length > 0 && title != tracked.Title)
                     {
                         tracked.Title = title;
+                        RefreshIcon(tracked);
                         TitleChanged?.Invoke(tracked);
                         Changed?.Invoke();
                     }
@@ -283,14 +284,14 @@ internal sealed unsafe class WindowTracker : IDisposable
 
     WindowItem CreateItem(HWND hwnd)
     {
-        var icon = IconLoader.GetWindowIcon(hwnd, out bool owned);
+        var source = IconLoader.CurrentIcon(hwnd);
         var item = new WindowItem
         {
             Hwnd = hwnd,
             Title = GetWindowText(hwnd),
             ExeName = Montab.Config.GroupSettings.NormalizeApp(IconLoader.GetProcessImagePath(hwnd)),
-            Icon = icon,
-            OwnsIcon = owned,
+            Icon = IconLoader.OwnedIcon(hwnd, source),
+            IconSource = source,
             IsMinimized = PInvoke.IsIconic(hwnd),
             Expanded = ExpandByDefault,
         };
@@ -455,11 +456,29 @@ internal sealed unsafe class WindowTracker : IDisposable
 
     static void DestroyOwnedIcon(WindowItem item)
     {
-        if (item.OwnsIcon && item.Icon != default)
+        if (item.Icon != default)
         {
             PInvoke.DestroyIcon(item.Icon);
             item.Icon = default;
         }
+    }
+
+    /// <summary>
+    /// Take a new copy if the window shows another icon now (Explorer per folder, KeePass when
+    /// locked, …). Checked when the title changes, which these changes come with. true: changed.
+    /// </summary>
+    static bool RefreshIcon(WindowItem item)
+    {
+        var source = IconLoader.CurrentIcon(item.Hwnd);
+        if (source == default || source == item.IconSource)
+            return false;
+        var copy = IconLoader.OwnedIcon(item.Hwnd, source);
+        if (copy == default)
+            return false;
+        DestroyOwnedIcon(item);
+        item.Icon = copy;
+        item.IconSource = source;
+        return true;
     }
 
     public void Dispose()

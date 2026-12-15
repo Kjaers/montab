@@ -12,13 +12,12 @@ internal static unsafe class IconLoader
     const uint IconSmall2 = 2;
 
     /// <summary>
-    /// A window's icon: WM_GETICON (with a timeout: the window may be hung) → class icon →
-    /// the process exe's icon. owned=true only for one extracted from the exe (it needs DestroyIcon).
+    /// The icon the window shows now, as the window's own handle: WM_GETICON (with a timeout:
+    /// the window may be hung) → class icon. Borrowed: the app may destroy it at any time
+    /// (Explorer does on every folder change), so it is only compared and copied, never kept.
     /// </summary>
-    public static HICON GetWindowIcon(HWND hwnd, out bool owned)
+    public static HICON CurrentIcon(HWND hwnd)
     {
-        owned = false;
-
         foreach (uint kind in stackalloc uint[] { IconSmall2, IconSmall, IconBig })
         {
             nuint result = 0;
@@ -33,8 +32,21 @@ internal static unsafe class IconLoader
         nuint fromClass = PInvoke.GetClassLongPtr(hwnd, GET_CLASS_LONG_INDEX.GCLP_HICONSM);
         if (fromClass == 0)
             fromClass = PInvoke.GetClassLongPtr(hwnd, GET_CLASS_LONG_INDEX.GCLP_HICON);
-        if (fromClass != 0)
-            return new HICON((nint)fromClass);
+        return new HICON((nint)fromClass);
+    }
+
+    /// <summary>
+    /// An icon for the window that montab owns (DestroyIcon when done): a copy of
+    /// <paramref name="current"/> (from <see cref="CurrentIcon"/>), else the process exe's icon.
+    /// </summary>
+    public static HICON OwnedIcon(HWND hwnd, HICON current)
+    {
+        if (current != default)
+        {
+            var copy = PInvoke.CopyIcon(current);
+            if (copy != default)
+                return copy;
+        }
 
         string exe = GetProcessImagePath(hwnd);
         if (exe.Length > 0)
@@ -44,13 +56,8 @@ internal static unsafe class IconLoader
             {
                 PInvoke.ExtractIconEx(path, 0, null, &small, 1);
             }
-            if (small != default)
-            {
-                owned = true;
-                return small;
-            }
+            return small;
         }
-
         return default;
     }
 

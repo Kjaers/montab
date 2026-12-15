@@ -97,6 +97,8 @@ internal sealed unsafe class PanelWindow
     const uint CmdRename = 20;
     const uint CmdRemoveName = 21;
     const uint CmdOpenDirectory = 22;
+    const uint CmdNewInstance = 23;
+    const uint CmdClose = 24;
 
     int _closeClickTick;
     int _closeClickX, _closeClickY;
@@ -427,6 +429,10 @@ internal sealed unsafe class PanelWindow
                         ((nint)wParam.Value & MK_CONTROL) != 0, ((nint)wParam.Value & MK_SHIFT) != 0);
                 }
                 UpdateActivatable(); // the click may have closed a flyout without a new foreground
+                return new LRESULT(0);
+
+            case PInvoke.WM_MBUTTONUP:
+                OnMiddleClick(GetXLParam(lParam), GetYLParam(lParam));
                 return new LRESULT(0);
 
             case PInvoke.WM_RBUTTONDOWN:
@@ -1259,14 +1265,7 @@ internal sealed unsafe class PanelWindow
 
         if (Inside(LayoutEngine.CloseRect(li.Label), x, y))
         {
-            // A repeat click on the close button: after a close the list shifted, and the
-            // button under the pointer belongs to another window; don't close it by accident.
-            if (IsRepeatClick(_closeClickTick, _closeClickX, _closeClickY, x, y))
-                return;
-            _closeClickTick = Environment.TickCount;
-            _closeClickX = x;
-            _closeClickY = y;
-            PInvoke.PostMessage(li.Window.Hwnd, PInvoke.WM_CLOSE, default, default);
+            CloseFromPanel(li.Window, x, y);
             return;
         }
 
@@ -1298,6 +1297,30 @@ internal sealed unsafe class PanelWindow
 
         // Activate restores a minimized window itself (SW_RESTORE)
         _switch.Activate(item.Hwnd);
+    }
+
+    /// <summary>
+    /// Asks the window to close (as its own ✕ would; it may ask to save). A repeat click at the
+    /// same spot is ignored: after a close the list shifts, and what's under the pointer now is
+    /// another window — don't close it by accident.
+    /// </summary>
+    void CloseFromPanel(WindowItem item, int x, int y)
+    {
+        if (IsRepeatClick(_closeClickTick, _closeClickX, _closeClickY, x, y))
+            return;
+        _closeClickTick = Environment.TickCount;
+        _closeClickX = x;
+        _closeClickY = y;
+        PInvoke.PostMessage(item.Hwnd, PInvoke.WM_CLOSE, default, default);
+    }
+
+    /// <summary>Middle click on a row or preview closes its window, like a browser tab.</summary>
+    void OnMiddleClick(int x, int y)
+    {
+        if (_press != PressState.None || y < _headerPx || IsInFooter(y) || HeaderAt(x, y) is not null
+            || HitTest(x, y) is not { } li)
+            return;
+        CloseFromPanel(li.Window, x, y);
     }
 
     /// <summary>Right-click on a window: expand it to a live preview or collapse it back to a row.</summary>
@@ -1487,13 +1510,15 @@ internal sealed unsafe class PanelWindow
         }
     }
 
-    /// <summary>Shift+right-click on a row: give the window a name or remove it; open the folder of its file.</summary>
+    /// <summary>Shift+right-click on a row: rename; open its file's folder or a new instance; close.</summary>
     void ShowRowMenu(WindowItem item)
     {
         bool named = _host.HasName(item);
         // File Explorer windows are folders already
         bool explorer = string.Equals(item.ExeName, "explorer", StringComparison.OrdinalIgnoreCase);
         bool located = !explorer && WindowLocation.Find(item, thorough: false) is not null;
+        var newInstance = Launcher.NewInstanceCommand(item);
+        static MENU_ITEM_FLAGS Enabled(bool on) => on ? MENU_ITEM_FLAGS.MF_STRING : MENU_ITEM_FLAGS.MF_STRING | MENU_ITEM_FLAGS.MF_GRAYED;
         var menu = PInvoke.CreatePopupMenu();
         if (menu == default)
             return;
@@ -1502,12 +1527,12 @@ internal sealed unsafe class PanelWindow
             PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdRename, Strings.RenameMenu);
             if (named)
                 PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdRemoveName, Strings.RemoveName);
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, null);
             if (!explorer)
-            {
-                PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, null);
-                PInvoke.AppendMenu(menu, located ? MENU_ITEM_FLAGS.MF_STRING : MENU_ITEM_FLAGS.MF_STRING | MENU_ITEM_FLAGS.MF_GRAYED,
-                    CmdOpenDirectory, Strings.OpenDirectory);
-            }
+                PInvoke.AppendMenu(menu, Enabled(located), CmdOpenDirectory, Strings.OpenDirectory);
+            PInvoke.AppendMenu(menu, Enabled(newInstance is not null), CmdNewInstance, Strings.NewInstance);
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_SEPARATOR, 0, null);
+            PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, CmdClose, Strings.CloseWindow);
 
             PInvoke.GetCursorPos(out System.Drawing.Point pt);
             PInvoke.SetForegroundWindow(_hwnd);
@@ -1528,6 +1553,13 @@ internal sealed unsafe class PanelWindow
                 case CmdOpenDirectory:
                     if (WindowLocation.Find(item, thorough: true) is { } path)
                         Launcher.ShowInExplorer(path);
+                    break;
+                case CmdNewInstance:
+                    if (newInstance is { } command)
+                        Launcher.StartNewInstance(command);
+                    break;
+                case CmdClose:
+                    PInvoke.PostMessage(item.Hwnd, PInvoke.WM_CLOSE, default, default);
                     break;
             }
         }

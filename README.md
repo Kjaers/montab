@@ -88,11 +88,12 @@ To update, close montab from the tray menu, replace `montab.exe` with the new on
 | Shift + click a window | Minimize it |
 | Right click a window | Expand it into a live preview / collapse it back to a row. On a minimized window: show how it last looked |
 | Right-drag a window | Reorder (within its group, or anywhere when grouping is off) |
-| Shift + right click a window | Menu: rename it, remove its name, or open the folder of its file |
+| Shift + right click a window | Menu: rename it, remove its name, open the folder of its file, open a new instance of the program, or close it |
 | Drag a window (left button) | Reorder as well |
 | Click a group header | Collapse / expand the group |
 | Right click a group header | Menu: move the group up/down, collapse/expand, edit the group |
 | Click ✕ in a title | Close that window |
+| Middle click a window | Close that window |
 | Four-squares button (bottom, top row left) | Open Start (works with the taskbar hidden) |
 | Globe button (bottom, top row middle) | New window of your default browser |
 | Folder button (bottom, top row right) | New File Explorer window |

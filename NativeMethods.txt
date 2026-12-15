@@ -290,3 +290,8 @@ IMoniker
 NtQueryInformationProcess
 CommandLineToArgvW
 LocalFree
+// row icons: own copies (apps destroy theirs: Explorer on every folder change)
+CopyIcon
+// middle click closes a row; row menu → Open new instance (packaged apps by their app id)
+WM_MBUTTONUP
+GetApplicationUserModelId
